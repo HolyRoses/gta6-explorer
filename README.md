@@ -26,9 +26,13 @@ and world exports, and supported audio-to-WAV conversion.
 ## Quick start
 
 You need **Python 3.10+** and a local, readable package. Run commands from this
-checkout's root directory; no third-party Python packages are required.
+checkout's root directory. Core commands use Python's standard library;
+optional workflows have additional requirements described below.
 
 ```bash
+git clone https://github.com/HolyRoses/gta6-explorer.git
+cd gta6-explorer
+
 export GTA6_ROOT="/path/to/gta6"
 
 python3 -m gta6x info
@@ -60,12 +64,41 @@ python3 -m gta6x textures --pool vehicles --max 20 --out ./exports/textures --pn
 python3 -m gta6x textures --embedded --archive textures --max 20 --out ./exports/embedded --png
 ```
 
-Add `--bcpack` to attempt native BC1/BC3/BC4/BC5 and limited provisional BC7
-decoding. Supported DDS exports retain their mip chains. Use `--all` to remove
+Supported DDS exports retain their mip chains. Use `--all` to remove
 the texture-count limit, or filter with `--hash-prefix` and `--min-size`.
 `--png-mip`, `--png-slice` and `--png-z` select a supported preview subresource;
 DDS retains the supported texture layout. `textures.json` records exports and
 skip reasons. Textures without recovered names retain their hash identifiers.
+
+For complete native **BC1/BC3/BC4/BC5/BC6H/BC7 BCPack** support, supply your own
+`BCPack.dll` and generate a private table profile once.
+Unsupported DLL versions are rejected. SDK binaries and table contents are not bundled.
+
+From the checkout's root directory, in a macOS/Linux shell:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install unicorn
+
+python3 -m gta6x bcpack-tables \
+  --dll "/path/to/BCPack.dll" \
+  --out "$PWD/work/bcpack_gdk"
+
+export GTA6_ROOT="/path/to/gta6"
+export GTA6X_BCPACK_TABLES="$PWD/work/bcpack_gdk"
+
+python3 -m gta6x textures --pool vehicles --max 20 \
+  --bcpack --png --out ./exports/textures
+```
+
+Extraction emulates the DLL with Unicorn; it never loads it natively. Afterward,
+decoding needs only Python and the three generated profile files kept together;
+the DLL and Unicorn are no longer required. Profiles under `work/` are gitignored.
+In a new shell, set the environment variables again, or supply the profile with
+`--bcpack-tables DIR`. Always pass `--bcpack` to enable decoding. Without a
+profile, it uses limited fitted observations and refuses missing or withdrawn
+presets.
 
 ### Audio and video
 
@@ -332,16 +365,12 @@ necessarily cap extraction. Native world uses `--scan-mib` for scan size and
 - **Archive access:** the RPF9 index is not decrypted. Resource scanning and
   carving do not provide a complete original filename tree.
 - **Textures:** some formats and layouts remain unsupported, including native
-  compressed or multi-mip volume export. BCPack coverage is partial: BC3/BC4/BC5
-  reject unknown histories and warn on provisional entries; BC1 retains legacy
-  preset fallbacks. BC7 uses fitted controls and partial endpoint/index histories;
-  coverage remains limited, with native assembly available across all block modes.
-  exports warn and identify that status in their manifests. Original BC7 bytes
-  remain unconfirmed; the untrusted pixel baseline has known discrepancies.
-  Unknown preset bits and unresolved dual-plane transitions are refused.
-  Bulk-fitted observations remain provisional; successful table fitting alone
-  does not establish complete texture coverage.
-  BC6H BCPack supports entropy inspection only.
+  compressed or multi-mip volume export. Full BCPack profiles require user-local
+  SDK constants; reconstruction itself uses only Python's standard library.
+  The bundled fitted profiles have limited coverage and retain provisional
+  labels; conflicting observations have been withdrawn. Missing dependencies,
+  malformed streams and nonzero padding are refused. An explicitly selected
+  `--bcpack-helper` remains available after native refusals.
 - **Audio:** XMA2 decoding and some Opus timing/skip profiles are unsupported.
   Native song-title, station-membership and playlist links remain unresolved.
 - **Animation and world:** native inspection exposes metadata and checked

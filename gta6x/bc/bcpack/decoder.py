@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Native BCPack BC1/BC3/BC4/BC5 decoder (pure Python, stdlib only).
+"""Native BCPack BC1/BC3/BC4/BC5/BC6H/BC7 decoder (pure Python, stdlib only).
 
-BC6H supports entropy inspection. BC7 reconstruction uses sparse provisional
-control/index observations and refuses all unknown dependencies.
+Complete reconstruction uses optional validated user-local SDK constants.
+Without those constants, limited fitted profiles refuse missing dependencies.
 
 BC1 and entropy ported from bcpack-rs (MIT OR Apache-2.0, Copyright (c) 2026 Ahmet Dedeler).
 The entropy layer is a port of Microsoft silicon-rans `mdu_minirans.v` (MIT).
@@ -347,14 +347,28 @@ def decode_codec_symbols(chunk: bytes, codec: int, out_size: int):
     return result["syms"], result
 
 
-def decode_chunk(chunk: bytes, codec: int, out_size: int) -> bytes:
-    """BC3/4/5/7 payload -> BCn blocks in stored Gfx10 tile order.
+def decode_chunk(chunk: bytes, codec: int, out_size: int, *, tables=None) -> bytes:
+    """BC1/3/4/5/6H/7 payload -> BCn blocks in stored Gfx10 tile order.
 
     Malformed streams, unsupported profiles and unfitted entries raise
     ValueError; reconstruction never substitutes a default for missing data.
-    BC7 success warns about provisional evidence and documented pixel limits.
+    ``tables`` is a validated local profile directory or an internal Tables
+    instance. GTA6X_BCPACK_TABLES supplies the default directory. Without a
+    profile, BC6H is unavailable and BC7 success warns about fitted evidence.
     """
-    if type(codec) is int and codec == 7:
+    from .spec import validate_entropy_request
+    from .ms_tables import Tables, configured
+    validate_entropy_request(codec, out_size)
+    if not isinstance(chunk, bytes):
+        raise BCPackError("chunk must be bytes")
+    profile = tables if isinstance(tables, Tables) else configured(tables)
+    if profile is not None:
+        from .native import assemble as native_assemble
+        syms, _ = decode_codec_symbols(chunk, codec, out_size)
+        return native_assemble(syms, codec, out_size, profile)
+    if codec == 1:
+        return decode_bc1(chunk, out_size // 8)
+    if codec == 7:
         from . import bc7
         syms, _ = decode_codec_symbols(chunk, codec, out_size)
         return bc7.assemble(syms, out_size)
@@ -370,7 +384,7 @@ def decode_chunk(chunk: bytes, codec: int, out_size: int) -> bytes:
 # BC1 semantics
 # ---------------------------------------------------------------------------
 def load_window(path=os.path.join(DATA, "bc1_window.json")):
-    """256 preset endpoint tuples (unfitted slots read as zeros) + fitted mask."""
+    """Legacy preset storage plus a fitted mask; unfitted references are refused."""
     with open(path, encoding="utf-8") as handle:
         d = json.load(handle)
     win = [(0, 0, 0, 0, 0, 0)] * 256
@@ -386,7 +400,8 @@ def load_quad_table(path=os.path.join(DATA, "bc1_quad_table.json")):
     """symbol -> codes (TL, TR, BL, BR) of a 2x2 pixel group."""
     with open(path, encoding="utf-8") as handle:
         d = json.load(handle)
-    return [tuple(e["codes"]) for e in sorted(d["entries"], key=lambda e: e["sym"])]
+    return [None if e["codes"] is None else tuple(e["codes"])
+            for e in sorted(d["entries"], key=lambda e: e["sym"])]
 
 
 def back_distance(v):
@@ -435,6 +450,9 @@ def quad_masks(table):
     for q, (ox, oy) in enumerate(QUAD_ORIGIN):
         row = []
         for codes in table:
+            if codes is None:
+                row.append(None)
+                continue
             w = 0
             for k, (dx, dy) in enumerate(GROUP_PIXEL):
                 x, y = ox + dx, oy + dy
@@ -451,7 +469,10 @@ def assemble_bc1(syms, window, table, fitted=None):
     for i, e in enumerate(E):
         c0 = (e[0] << 11) | (e[1] << 5) | e[2]
         c1 = (e[3] << 11) | (e[4] << 5) | e[5]
-        idx = masks[0][syms[8][i]] | masks[1][syms[9][i]] | masks[2][syms[10][i]] | masks[3][syms[11][i]]
+        parts = [masks[q][syms[8+q][i]] for q in range(4)]
+        if any(part is None for part in parts):
+            raise BCPackError('BC1 unfitted index rank; provide local SDK tables')
+        idx = parts[0] | parts[1] | parts[2] | parts[3]
         out += struct.pack("<HHI", c0, c1, idx)
     return bytes(out), tainted
 
@@ -463,8 +484,12 @@ def decode_bc1(chunk, blocks, window=None, table=None):
     else:
         fitted = None
     table = table or load_quad_table()
-    syms, _ = decode_symbols(chunk, blocks)
-    data, _ = assemble_bc1(syms, window, table, fitted)
+    syms, _ = decode_codec_symbols(chunk, 1, blocks * 8)
+    if any(syms[1]):
+        raise BCPackError('BC1 index history requires local SDK tables')
+    data, tainted = assemble_bc1(syms, window, table, fitted)
+    if tainted:
+        raise BCPackError('BC1 unfitted endpoint history; provide local SDK tables')
     return data
 
 

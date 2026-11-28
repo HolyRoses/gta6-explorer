@@ -185,11 +185,13 @@ def coverage(index: rds5.TtpIndex, virtual: int, length: int,
 def read_virtual(path, index: rds5.TtpIndex, virtual: int, length: int,
                  fh=None, starts: list[int] | None = None,
                  decode_bcpack: bool = False,
-                 decode_errors: list[str] | None = None) -> tuple[bytes, int, int]:
+                 decode_errors: list[str] | None = None,
+                 bcpack_tables=None) -> tuple[bytes, int, int]:
     """Assemble ``length`` bytes of virtual space.
 
     Returns ``(data, bcpack_bytes, uncovered_bytes)``. With ``decode_bcpack``
-    native BC1/3/4/5 and supported provisional BC7 chunks are expanded.
+    native BC1/3/4/5/6H/7 chunks use an optional local SDK profile;
+    without it, only the supported fitted profiles are attempted.
     Failed/unsupported chunks and gaps are counted as missing; exporters
     refuse to write these ranges.
     ``decode_errors`` optionally collects precise refusal reasons.
@@ -217,7 +219,7 @@ def read_virtual(path, index: rds5.TtpIndex, virtual: int, length: int,
             if hi <= lo:
                 continue
             if chunk.codec not in (rds5.CODEC_STORED, rds5.CODEC_ZLIB):
-                if decode_bcpack and chunk.codec in (1, 3, 4, 5, 7):
+                if decode_bcpack and chunk.codec in (1, 3, 4, 5, 6, 7):
                     from .bc import decode_bcpack as decode_chunk
                     fh.seek(chunk.source_offset)
                     packed = fh.read(chunk.packed_size)
@@ -230,7 +232,8 @@ def read_virtual(path, index: rds5.TtpIndex, virtual: int, length: int,
                             raise ValueError("truncated BCPack container padding")
                         if any(tail):
                             raise ValueError("non-zero BCPack container padding")
-                        raw = decode_chunk(packed, chunk.codec, chunk.size)
+                        options = {'tables': bcpack_tables} if bcpack_tables is not None else {}
+                        raw = decode_chunk(packed, chunk.codec, chunk.size, **options)
                         if len(raw) != chunk.size:
                             raise ValueError("BCPack output size mismatch")
                     except (ValueError, IndexError) as exc:
@@ -459,23 +462,38 @@ def _export_preview(result, texture, layout, data, out_dir, mip, slice_index, z_
     result['bytes'] += os.path.getsize(png_dest)
 
 
-def _note_bc7_evidence(result, index, virtual, length, starts):
+def _note_bcpack_evidence(result, index, virtual, length, starts, bcpack_tables=None):
     positions = chunk_starts(index) if starts is None else starts
     at = max(0, bisect.bisect_right(positions, virtual)-1)
     for chunk in index.chunks[at:]:
         if chunk.virtual_offset >= virtual+length:
             break
-        if chunk.codec == 7 and chunk.virtual_offset+chunk.size > virtual:
-            result['bcpack_provisional'] = True
-            result['bcpack_evidence'] = ('BC7 provisional observations; original block bytes '
-                                        'unconfirmed; black-box PNG anchor behavior differs from stored BC7')
-            break
+        if chunk.codec in (1,3,4,5,6,7) and chunk.virtual_offset+chunk.size > virtual:
+            from .bc.bcpack.ms_tables import configured, Tables
+            try:
+                profile = bcpack_tables if isinstance(bcpack_tables, Tables) else configured(bcpack_tables)
+            except ValueError:
+                # read_virtual records the precise failure and prevents export.
+                return
+            if profile is not None:
+                result['bcpack_table_source'] = 'user-local Microsoft SDK'
+                result['bcpack_source_sha256'] = profile.source_sha256
+                return
+            if chunk.codec == 7:
+                result['bcpack_provisional'] = True
+                result['bcpack_evidence'] = ('BC7 provisional observations; original block bytes '
+                                            'unconfirmed; black-box PNG anchor behavior differs from stored BC7')
+            elif chunk.codec in (3,4,5):
+                result['bcpack_provisional'] = True
+                result['bcpack_evidence'] = 'Legacy fitted observations; incomplete profiles; conflicting presets withdrawn'
+
 
 
 def export_texture(path, index: rds5.TtpIndex, texture: rds5.TtpTexture,
                    out_dir: str, fh=None, starts: list[int] | None = None,
                    png: bool = False, decode_bcpack: bool = False,
-                   png_mip: int = 0, png_slice: int = 0, png_z: int = 0) -> dict:
+                   png_mip: int = 0, png_slice: int = 0, png_z: int = 0,
+                   bcpack_tables=None) -> dict:
     """Export one texture as ``<hash>.dds``; returns a manifest record."""
     if not png and any(type(value) is not int or value != 0 for value in (png_mip, png_slice, png_z)):
         raise ValueError('PNG subresource selectors require png=True')
@@ -495,10 +513,11 @@ def export_texture(path, index: rds5.TtpIndex, texture: rds5.TtpTexture,
             result['skipped'] = 'volume exceeds the 64 MiB export limit'
             return result
         if decode_bcpack:
-            _note_bc7_evidence(result,index,texture.virtual_offset,vol.total,starts)
+            _note_bcpack_evidence(result,index,texture.virtual_offset,vol.total,starts,bcpack_tables)
         data, bcpack, uncovered = read_virtual(
             path, index, texture.virtual_offset, vol.total, fh=fh, starts=starts,
-            decode_bcpack=decode_bcpack, decode_errors=decode_errors)
+            decode_bcpack=decode_bcpack, decode_errors=decode_errors,
+            bcpack_tables=bcpack_tables)
         if bcpack or uncovered:
             result["skipped"] = (f"{bcpack} bytes in BCPack chunks; " if bcpack else "") + \
                 f"{uncovered} bytes uncovered in volume"
@@ -523,10 +542,11 @@ def export_texture(path, index: rds5.TtpIndex, texture: rds5.TtpTexture,
         result["skipped"] = "texture exceeds the 64 MiB export limit"
         return result
     if decode_bcpack:
-        _note_bc7_evidence(result,index,texture.virtual_offset,layout.total,starts)
+        _note_bcpack_evidence(result,index,texture.virtual_offset,layout.total,starts,bcpack_tables)
     data, bcpack, uncovered = read_virtual(
         path, index, texture.virtual_offset, layout.total, fh=fh, starts=starts,
-        decode_bcpack=decode_bcpack, decode_errors=decode_errors)
+        decode_bcpack=decode_bcpack, decode_errors=decode_errors,
+        bcpack_tables=bcpack_tables)
     if bcpack:
         result["skipped"] = f"{bcpack} bytes in BCPack chunks"
         if decode_errors:

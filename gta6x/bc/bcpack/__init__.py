@@ -1,9 +1,8 @@
-"""Native BCPack decoding and its bundled entropy/history tables.
+"""Native BCPack codecs and entropy inspection.
 
-Use gta6x.bc.decode_bcpack for codec 1/3/4/5/7 dispatch. These low-level APIs
-retain the existing BC1 and BC3/4/5 contracts. ``decode_codec_symbols`` also
-inspects BC6H/BC7 entropy. BC7 reconstruction has sparse provisional coverage;
-BC6H block reconstruction remains unsupported.
+Use gta6x.bc.decode_bcpack for codec 1/3/4/5/6/7 dispatch. Complete profiles
+require validated user-local SDK constants. Bundled fitted profiles provide
+limited coverage and refuse missing or withdrawn observations.
 """
 from .decoder import BCPackError, decode_bc1, decode_chunk, decode_codec_symbols
 from .blocks import BCPackProvisionalWarning

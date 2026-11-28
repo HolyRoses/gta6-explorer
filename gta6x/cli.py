@@ -3750,6 +3750,15 @@ def cmd_textures(args) -> int:
     if args.via == "sixng":
         return _cmd_textures_via_backend(args)
 
+    bcpack_tables = None
+    if args.bcpack:
+        from .bc.bcpack.ms_tables import configured
+        try:
+            bcpack_tables = configured(getattr(args, 'bcpack_tables', None))
+        except ValueError as exc:
+            eprint(str(exc))
+            return 1
+
     pools = _find_pools(args.root, args.pool)
     if not pools:
         eprint("no .ttpf pools found under <root>/data/ttdb")
@@ -3811,6 +3820,7 @@ def cmd_textures(args) -> int:
                         record = texture_mod.export_texture(
                             pool, index, tex, args.out, fh=fh, starts=starts,
                             png=args.png, decode_bcpack=args.bcpack,
+                            bcpack_tables=bcpack_tables,
                             png_mip=args.png_mip, png_slice=args.png_slice, png_z=args.png_z)
                     else:
                         record = {"file": None, "hash": f"{tex.hash:016x}",
@@ -4295,6 +4305,21 @@ def cmd_world(args) -> int:
     if args.kind == "all":
         print("  steps: placements, batches, collision, navmesh, paths, lights, "
               "interiors, surfaces")
+    return 0
+
+
+def cmd_bcpack_tables(args) -> int:
+    """Build a private profile without loading the SDK into the host process."""
+    try:
+        from .bc.bcpack.sdk_extract import extract
+        manifest = extract(args.dll, args.out)
+    except ImportError as exc:
+        eprint(f"BCPack extraction requires the optional unicorn package: {exc}")
+        return 1
+    except (OSError, ValueError) as exc:
+        eprint(f"BCPack extraction failed: {exc}")
+        return 1
+    print(f"Local BCPack profile: {args.out} ({manifest['index_probe_count']} authored probes)")
     return 0
 
 
@@ -4861,10 +4886,20 @@ def cmd_selftest(args) -> int:
                   for k in range(6)) for slot in range(256)]
     _tab = [tuple((slot >> (2 * k)) & 3 for k in range(4)) for slot in range(256)]
     _chunk = bytes.fromhex("15141b1bdf1013143d3e0911032814030101f51c011005117117b7af000ffd546cd2eaa47468dc766c102bed1d6501f41b1891e3c1741b181c27031cd50549282123f3a681061d6bab65db8a93dca83da80466f51a543ddf1a934a771b363c936022312ac4a3259f97e1fca17966d0bba11828c4c727ae63d6dc02edbb720a0a2faef42ae4ec11a791d6c23d1f5fe9e9f57134c7521acb80d40a22fd095bf964ef543aaa20930639841501ff6dc74cba235d2b5d255e3db2451915498be65eb9082a450c74da1af0d71601bcce47f079f31a58e96adf0377271173850de4830100636bbf674385cd75223f3b0c4d0beadcf70903010cf50ba316883d93202516b7d82c59e89f04872e7e04c16b42fc1597b515132b1860017207c456e012a7f4c79c8e7bfbfba01196077c347d05db970b3299dff62cdef05d2149643d6a7e206bf9b1792220b694644fa3d20d841e447009518b3e6736077a9abb357994030f248f7711afcd1d0534df3985578986c5a27ad4139aed76526f2c253de0231df3a2ee66b84e333af3caa4422c882bb43fd1916af12750045d96b6c41feb95caf603010448119f6d23f61e50817efb91180eb7a84e5609f6e835e1f352170a01ae4b3defff85a559da2e66066ff630362d99b05f8625d5b3462762f2d0d287f796009c35d22b8814856b20888760f0c10c7772d3d32003e53d9720463194e0a4c080f64c")
-    _out = _bcpack.decode_bc1(_chunk, 64, window=_win, table=_tab)
+    # The old entropy vector contains arbitrary lane-1 symbols. Its BC1
+    # endpoint/quadrant checksum applies only after explicitly clearing them.
+    _symbols, _ = _bcpack.decode_codec_symbols(_chunk, 1, 64 * 8)
+    _symbols[1] = [0] * 64
+    _out, _ = _bcpack.assemble_bc1(_symbols, _win, _tab)
     import hashlib as _hashlib
     check("bcpack BC1 synthetic vector",
           _hashlib.sha256(_out).hexdigest() == "2cd7ef1ec482d1c09b2420b821cda81166c49170d69aa8c8a313852fcd258fca")
+    try:
+        _bcpack.decode_bc1(_chunk, 64, window=_win, table=_tab)
+        _legacy_index_refused = False
+    except ValueError:
+        _legacy_index_refused = True
+    check('bcpack BC1 unsupported index history refuses', _legacy_index_refused)
     check("murmur3 64-bit hash", _names.hash64("rope") == 0xC875C99D196B2F1C)
     check("joaat known hashes",
           _names.joaat("standard") == 0xBCF03FC1
@@ -7257,7 +7292,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--png-slice", type=int, help="preview this array layer or cube-face index (default 0)")
     p.add_argument("--png-z", type=int, help="preview this volume Z plane (default 0)")
     p.add_argument("--bcpack", action="store_true",
-                   help="decode BC1/BC3/BC4/BC5 and supported provisional BC7 BCPack natively (slow, pure Python)")
+                   help="decode BCPack natively (full profiles require local SDK tables; pure Python)")
+    p.add_argument("--bcpack-tables", default=os.environ.get("GTA6X_BCPACK_TABLES"),
+                   help="directory containing validated, locally extracted Microsoft BCPack tables")
     p.add_argument("--bcpack-helper", default=os.environ.get("GTA6X_BCPACK"),
                    help="optional external TTPF exporter, also used after native BCPack refusals")
     p.add_argument("--hash-prefix", default="", help="only hashes starting with this")
@@ -7265,6 +7302,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="minimum width*height in pixels")
     p.set_defaults(func=cmd_textures, spread=0, quiet=False, no_padding=False,
                    full=False, limit=64, archive=None, files=[])
+
+    p = sub.add_parser("bcpack-tables", help="extract a private BCPack profile from a supported local GDK DLL")
+    p.add_argument("--dll", required=True, help="user-supplied BCPack.dll; emulated, never loaded natively")
+    p.add_argument("--out", required=True, help="private output directory for the generated profile")
+    p.set_defaults(func=cmd_bcpack_tables)
 
     p = sub.add_parser("selftest", help="run parser self-checks")
     p.set_defaults(func=cmd_selftest)

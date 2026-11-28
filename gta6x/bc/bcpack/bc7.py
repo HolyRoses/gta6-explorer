@@ -320,6 +320,28 @@ def load_tables(extended=True, refined=True, latest=True, corrected=True, observ
             raise ValueError('invalid BC7 bulk provenance')
         add_records(dict(controls=extra['controls'],history={}),{'pixel_palette_provisional'})
         add_precision(extra)
+    rejections=path.with_name('bc7_rejections.json')
+    if extended and refined and latest and corrected and observed and bulk and rejections.exists():
+        document=json.loads(rejections.read_text())
+        if (not isinstance(document,dict)
+                or document.get('format')!='gta6x-bcpack-bc7-rejections-v1'
+                or not bulk_path.exists()
+                or document.get('parent_sha256')!=hashlib.sha256(bulk_path.read_bytes()).hexdigest()
+                or not isinstance(document.get('history'),dict)):
+            raise ValueError('BC7 rejection profile identity mismatch')
+        for key,fields in document['history'].items():
+            if (not isinstance(key,str) or not key.isdecimal() or str(int(key))!=key
+                    or int(key) not in history or not isinstance(fields,list)
+                    or not fields or any(type(field) is not str for field in fields)
+                    or len(fields)!=len(set(fields))
+                    or any(field not in ('endpoint','index0','index1') for field in fields)):
+                raise ValueError('invalid BC7 rejection record')
+            previous=history[int(key)]
+            history[int(key)]=Preset(
+                None if 'endpoint' in fields else previous.endpoints,
+                tuple(None if f'index{plane}' in fields else previous.indices[plane] for plane in (0,1)),
+                None if 'endpoint' in fields else previous.endpoint_masks,
+                tuple(None if f'index{plane}' in fields else previous.index_masks[plane] for plane in (0,1)))
     return controls,history
 
 

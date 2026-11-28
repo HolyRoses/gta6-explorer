@@ -98,8 +98,8 @@ def pack(control: Control, state: State, *, omit_anchor_msb=False) -> bytes:
     """Write a BC7 block; MDU states may retain the omitted anchor high bit.
 
     Ordinary BC7 field states require canonical zero anchor MSBs by default.
-    The BCPack writer explicitly omits those bits while preserving the full
-    predictor state; it does not normalize endpoints or guess a missing bit.
+    The BCPack writer omits those bits and mode 1's second red p-bit while
+    preserving the full predictor state. Neither omission changes the predictor.
     """
     if not isinstance(control, Control) or not isinstance(state, State):
         raise ValueError('invalid BC7 control/state')
@@ -135,7 +135,8 @@ def pack(control: Control, state: State, *, omit_anchor_msb=False) -> bytes:
         for row in state.endpoints:
             pbits = [(row[i] >> (8-bits[0])) & 1 for i in (0,1)]
             if mode == 1:
-                if pbits[0] != pbits[1]:raise ValueError('BC7 shared p-bit mismatch')
+                if pbits[0] != pbits[1] and not omit_anchor_msb:
+                    raise ValueError('BC7 shared p-bit mismatch')
                 put(pbits[0], 1)
             else:
                 for p in pbits:put(p,1)
