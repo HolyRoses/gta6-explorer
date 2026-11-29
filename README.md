@@ -70,7 +70,8 @@ the texture-count limit, or filter with `--hash-prefix` and `--min-size`.
 DDS retains the supported texture layout. `textures.json` records exports and
 skip reasons. Textures without recovered names retain their hash identifiers.
 
-For complete native **BC1/BC3/BC4/BC5/BC6H/BC7 BCPack** support, supply your own
+For complete native **BC1/BC3/BC4/BC5/BC6H/BC7 BCPack** support, the preferred
+option is to supply your own
 `BCPack.dll` and generate a private table profile once.
 Unsupported DLL versions are rejected. SDK binaries and table contents are not bundled.
 
@@ -96,9 +97,26 @@ Extraction emulates the DLL with Unicorn; it never loads it natively. Afterward,
 decoding needs only Python and the three generated profile files kept together;
 the DLL and Unicorn are no longer required. Profiles under `work/` are gitignored.
 In a new shell, set the environment variables again, or supply the profile with
-`--bcpack-tables DIR`. Always pass `--bcpack` to enable decoding. Without a
-profile, it uses limited fitted observations and refuses missing or withdrawn
-presets.
+`--bcpack-tables DIR`. Always pass `--bcpack` to enable decoding.
+
+An existing, supported `bcpack-tables.bin` can also supply all six codecs:
+
+```bash
+python3 -m gta6x textures --pool vehicles --max 20 --bcpack \
+  --bcpack-table-file /path/to/bcpack-tables.bin --png --out ./exports/textures
+```
+
+`GTA6X_BCPACK_TABLE_FILE` provides the same fallback. A preferred profile set by
+`--bcpack-tables` or `GTA6X_BCPACK_TABLES` wins; invalid preferred profiles are
+reported instead of silently switching sources. To select a compact file
+explicitly, `--bcpack-tables /path/to/bcpack-tables.bin` also works. A selected
+directory containing both formats prefers its SDK profile.
+
+Only the verified compact file is accepted, using its size and checksum. Its
+original extraction history is undocumented; `textures.json` labels that
+origin and records the file hash. No external decoder is imported and the blob
+is not distributed with gta6x. Without either complete table source, limited
+fitted observations are used and missing or withdrawn presets are refused.
 
 ### Audio and video
 
@@ -366,7 +384,8 @@ necessarily cap extraction. Native world uses `--scan-mib` for scan size and
   carving do not provide a complete original filename tree.
 - **Textures:** some formats and layouts remain unsupported, including native
   compressed or multi-mip volume export. Full BCPack profiles require user-local
-  SDK constants; reconstruction itself uses only Python's standard library.
+  SDK constants or a supported external compact table file; reconstruction
+  itself uses only Python's standard library.
   The bundled fitted profiles have limited coverage and retain provisional
   labels; conflicting observations have been withdrawn. Missing dependencies,
   malformed streams and nonzero padding are refused. An explicitly selected

@@ -1,4 +1,4 @@
-"""BCPack reconstruction using validated, user-local SDK constants.
+"""BCPack reconstruction using authenticated user-local table profiles.
 
 The algorithms operate on entropy symbols and public BCn field layouts. SDK
 code is not loaded or imported; absent constants never become zero predictors.

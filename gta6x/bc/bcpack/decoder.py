@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native BCPack BC1/BC3/BC4/BC5/BC6H/BC7 decoder (pure Python, stdlib only).
 
-Complete reconstruction uses optional validated user-local SDK constants.
+Complete reconstruction uses optional authenticated user-local table profiles.
 Without those constants, limited fitted profiles refuse missing dependencies.
 
 BC1 and entropy ported from bcpack-rs (MIT OR Apache-2.0, Copyright (c) 2026 Ahmet Dedeler).
@@ -352,8 +352,9 @@ def decode_chunk(chunk: bytes, codec: int, out_size: int, *, tables=None) -> byt
 
     Malformed streams, unsupported profiles and unfitted entries raise
     ValueError; reconstruction never substitutes a default for missing data.
-    ``tables`` is a validated local profile directory or an internal Tables
-    instance. GTA6X_BCPACK_TABLES supplies the default directory. Without a
+    ``tables`` is a validated SDK profile directory, recognized compact file,
+    or an internal Tables instance. GTA6X_BCPACK_TABLES supplies the preferred
+    path; GTA6X_BCPACK_TABLE_FILE provides an optional compact fallback. Without a
     profile, BC6H is unavailable and BC7 success warns about fitted evidence.
     """
     from .spec import validate_entropy_request

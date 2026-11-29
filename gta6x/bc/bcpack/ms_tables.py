@@ -1,4 +1,4 @@
-"""Load and validate local BCPack tables extracted from BCPack.dll.
+"""Load local SDK profiles and select authenticated BCPack table sources.
 
 No SDK constants are bundled. Decoding uses only the standard library.
 """
@@ -45,6 +45,7 @@ class Tables:
     index_cells: object
     bc7_controls: object
     source_sha256: str = DLL_SHA256
+    source_kind: str = 'sdk'
 
 
 def _json(raw):
@@ -245,6 +246,31 @@ def _load(manifest_raw, blob, index_raw):
     )
 
 
-def configured(root=None):
-    root = root if root is not None else os.environ.get("GTA6X_BCPACK_TABLES")
-    return load(root) if root else None
+def configured(root=None, *, table_file=None):
+    """Select a preferred SDK profile, or an explicitly supplied compact file.
+
+    A directory containing both formats prefers the SDK profile. An invalid
+    selected SDK profile is an error, never a silent downgrade to other data.
+    No search of unrelated project directories or user downloads is performed.
+    """
+    from . import compact_tables
+
+    selected = root if root is not None else os.environ.get('GTA6X_BCPACK_TABLES')
+    if selected is not None and selected != '':
+        try:
+            path = Path(selected)
+            if path.is_file() or (not path.is_dir() and path.suffix.lower() == '.bin'):
+                return compact_tables.load(path)
+            sdk_members = ('ms_tables.json', 'ms_tables.bin', 'ms_indices.json')
+            if any((path / name).exists() or (path / name).is_symlink() for name in sdk_members):
+                return load(path)
+            alternate = path / compact_tables.FILE_NAME
+            return compact_tables.load(alternate) if alternate.is_file() else load(path)
+        except (TypeError, OSError) as exc:
+            raise ValueError(f'BCPack table path unavailable: {exc}') from exc
+    if root == '':
+        raise ValueError('BCPack table path must not be empty')
+    if table_file is not None:
+        return compact_tables.load(table_file)
+    alternate = os.environ.get('GTA6X_BCPACK_TABLE_FILE')
+    return compact_tables.load(alternate) if alternate else None

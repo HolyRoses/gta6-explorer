@@ -2,7 +2,8 @@
 
 ``decode_rgba`` previews BC1-BC7 and supported numeric texture formats.
 ``decode_bcpack`` reconstructs stored-order BCn blocks. A validated user-local
-SDK profile enables BC1/BC3/BC4/BC5/BC6H/BC7; otherwise sparse fitted profiles
+SDK profile or recognized compact table file enables all six BCPack codecs;
+otherwise sparse fitted profiles
 remain available and unknown or withdrawn observations are refused.
 SDK constants and binaries are not bundled or loaded by the decoder.
 """

@@ -3754,7 +3754,8 @@ def cmd_textures(args) -> int:
     if args.bcpack:
         from .bc.bcpack.ms_tables import configured
         try:
-            bcpack_tables = configured(getattr(args, 'bcpack_tables', None))
+            bcpack_tables = configured(getattr(args, 'bcpack_tables', None),
+                                       table_file=getattr(args, 'bcpack_table_file', None))
         except ValueError as exc:
             eprint(str(exc))
             return 1
@@ -7292,9 +7293,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--png-slice", type=int, help="preview this array layer or cube-face index (default 0)")
     p.add_argument("--png-z", type=int, help="preview this volume Z plane (default 0)")
     p.add_argument("--bcpack", action="store_true",
-                   help="decode BCPack natively (full profiles require local SDK tables; pure Python)")
-    p.add_argument("--bcpack-tables", default=os.environ.get("GTA6X_BCPACK_TABLES"),
-                   help="directory containing validated, locally extracted Microsoft BCPack tables")
+                   help="decode BCPack natively using local tables (pure Python)")
+    p.add_argument("--bcpack-tables", default=os.environ.get("GTA6X_BCPACK_TABLES") or None,
+                   help="preferred SDK profile directory or supported compact table file")
+    p.add_argument("--bcpack-table-file", default=os.environ.get("GTA6X_BCPACK_TABLE_FILE") or None,
+                   help="external bcpack-tables.bin fallback when no preferred table profile is configured")
     p.add_argument("--bcpack-helper", default=os.environ.get("GTA6X_BCPACK"),
                    help="optional external TTPF exporter, also used after native BCPack refusals")
     p.add_argument("--hash-prefix", default="", help="only hashes starting with this")

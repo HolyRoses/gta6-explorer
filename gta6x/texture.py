@@ -190,7 +190,7 @@ def read_virtual(path, index: rds5.TtpIndex, virtual: int, length: int,
     """Assemble ``length`` bytes of virtual space.
 
     Returns ``(data, bcpack_bytes, uncovered_bytes)``. With ``decode_bcpack``
-    native BC1/3/4/5/6H/7 chunks use an optional local SDK profile;
+    native BC1/3/4/5/6H/7 chunks use an optional local table profile;
     without it, only the supported fitted profiles are attempted.
     Failed/unsupported chunks and gaps are counted as missing; exporters
     refuse to write these ranges.
@@ -476,7 +476,11 @@ def _note_bcpack_evidence(result, index, virtual, length, starts, bcpack_tables=
                 # read_virtual records the precise failure and prevents export.
                 return
             if profile is not None:
-                result['bcpack_table_source'] = 'user-local Microsoft SDK'
+                if profile.source_kind == 'compact':
+                    result['bcpack_table_source'] = 'user-local compact BCPack table file'
+                    result['bcpack_table_origin'] = 'undocumented'
+                else:
+                    result['bcpack_table_source'] = 'user-local Microsoft SDK'
                 result['bcpack_source_sha256'] = profile.source_sha256
                 return
             if chunk.codec == 7:

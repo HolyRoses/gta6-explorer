@@ -83,6 +83,7 @@ site/
 # Optional SixNG backend work/build trees
 .sixng-work/
 work/
+bcpack-tables.bin
 .cargo-home/
 .cargo-target/
 
