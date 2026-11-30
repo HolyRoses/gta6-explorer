@@ -6,13 +6,17 @@ The BC1 and original entropy implementation in `gta6x/bc/bcpack/decoder.py`,
 `gta6x/bc/bcpack/tables.py`, `gta6x/bc/bcpack/data/bc1_window.json` and
 `gta6x/bc/bcpack/data/bc1_quad_table.json` are ported from
 [bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs) (Copyright (c) 2026
-Ahmet Dedeler), licensed under MIT OR Apache-2.0. The full license texts are in
+Ahmet Dedeler), licensed under MIT OR Apache-2.0. The byte-buffer entropy fast
+path in `gta6x/bc/bcpack/rans_fast.py` also adapts its lookup, eager state-update
+and burst scheduling, including commit `c23cf5cef7e4aa94f505734a76ebb25c42dc5621`.
+The full license texts are in
 `LICENSES/bcpack-rs-MIT.txt` and `LICENSES/bcpack-rs-APACHE.txt`.
 
 ## Microsoft silicon-rans
 
 The rANS model tables in `gta6x/bc/bcpack/tables.py` and the entropy-layer decoder
-in `gta6x/bc/bcpack/decoder.py` are derived from `mdu_minirans.v` in
+in `gta6x/bc/bcpack/decoder.py` and `gta6x/bc/bcpack/rans_fast.py` are derived
+from `mdu_minirans.v` in
 [microsoft/silicon-rans](https://github.com/microsoft/silicon-rans), licensed
 under the MIT License, Copyright (c) Microsoft Corporation. The full notice is
 in `LICENSES/bcpack-rs-THIRD_PARTY_NOTICES.md`.

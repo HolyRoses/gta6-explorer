@@ -6,8 +6,8 @@ Without those constants, limited fitted profiles refuse missing dependencies.
 
 BC1 and entropy ported from bcpack-rs (MIT OR Apache-2.0, Copyright (c) 2026 Ahmet Dedeler).
 The entropy layer is a port of Microsoft silicon-rans `mdu_minirans.v` (MIT).
-See LICENSES/bcpack-rs-*.txt. Slow (~0.1-0.3 MB/s); use for bounded exports,
-the external helper for bulk runs.
+See LICENSES/bcpack-rs-*.txt. Byte-buffer entropy uses a clock-preserving
+fast path; the scalar decoder remains available for verification and callbacks.
 
 BC1 layers (BC3/4/5 use the independently fitted blocks module;
 table metadata records provenance and provisional histories):
@@ -141,7 +141,7 @@ class Lane:
         return (f * (x >> 16) + (x & 0xFFFF) - cf) & 0xFFFFFFFF
 
 
-def decode_lanes(data, alphabet_bits, targets, window=FEED_WINDOW, source=None,
+def decode_lanes_reference(data, alphabet_bits, targets, window=FEED_WINDOW, source=None,
                  *, strict=False):
     """Run the lanes over one shared byte stream.
 
@@ -312,6 +312,23 @@ def decode_lanes(data, alphabet_bits, targets, window=FEED_WINDOW, source=None,
         elif cycle - last_change > 64:
             raise BCPackError("no progress (stream truncated or invalid BCPack) at byte %d" % pos)
     raise BCPackError("cycle limit reached")
+
+
+def decode_lanes(data, alphabet_bits, targets, window=FEED_WINDOW, source=None,
+                 *, strict=False):
+    """Decode byte buffers with the clock-preserving fast path.
+
+    Tiny requests and callback sources retain the scalar reference schedule,
+    avoiding lookup-table warmup and preserving encoder byte request order.
+    Validation, diagnostics and the legacy non-strict policy are preserved.
+    """
+    # Cold-table measurements cross over near 64 elements per lane; retain a
+    # margin for different models instead of slowing down tiny one-shot calls.
+    if source is not None or all(type(t) is int and 0 < t < 128 for t in targets):
+        return decode_lanes_reference(data, alphabet_bits, targets, window,
+                                      source, strict=strict)
+    from .rans_fast import decode_lanes_fast
+    return decode_lanes_fast(data, alphabet_bits, targets, window, strict=strict)
 
 
 def decode_symbols(chunk, blocks):

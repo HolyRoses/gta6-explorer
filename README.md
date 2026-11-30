@@ -404,7 +404,8 @@ you choose; no game data, keys or external executables are included here.
 [MIT License](LICENSE). Copyright (c) 2026 HolyRoses. Third-party decoder
 attributions and license details are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Thanks to [SixNG](https://github.com/holdmysocks/SixNG),
+Thanks to [bcpack-rs](https://github.com/Ahmet-Dedeler/bcpack-rs),
+[SixNG](https://github.com/holdmysocks/SixNG),
 [rpf9-explorer](https://github.com/breadbbbb/rpf9-explorer),
 [Leonida](https://github.com/ItsNotRexed/Leonida), and the GTA modding community
 for their tools and format research. SixNG and external BCPack helpers are
