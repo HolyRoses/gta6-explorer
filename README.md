@@ -238,13 +238,22 @@ AWC headers. `--config-links` also traces supported config records, stored
 bank-name matches, station-record reference paths and companion/provider links
 through named bank-size registries. File candidates require complete filename
 hashes, exact sizes and compatible AWC headers; conflicts remain visible.
-Playback roles and order
-remain unresolved. These metadata-only reports preserve unknowns and conflicts;
+These are category/list reachability paths; they do not prove song membership,
+scheduling or playback order. These metadata-only reports preserve unknowns and conflicts;
 they do not change credits or playlists. Unsupported config formats produce a
 partial report and exit 1. These modes require the compatible local executable
 for encrypted directories and members, but do not require FFmpeg.
 Misspelled bank names can produce separate provisional filename-alias candidates;
 each candidate must match both complete native filename hashes.
+Reports trace full channel and verified filename queries through native
+wave/provider records even without a bank-name record, preserving provisional
+bank associations and unknown reference roles.
+Station reports include companion-only reference paths and separately marked
+profile associations from complete recording-set matches.
+Add `--config-rules` to inspect native category-rule tables, expression references
+and curve candidates, including shared category inputs and ambiguous curve
+thresholds. Count/since meanings remain provisional; this view does not simulate
+scheduling or generate playlists.
 
 Open `playlists/All Stations.m3u8` or an individual station playlist in VLC.
 All Stations leaves out talk stations. `All Stations with Talk Shows.m3u8`

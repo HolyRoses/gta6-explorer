@@ -137,17 +137,53 @@ class _Directory:
         key, flags = struct.unpack_from('<II', self.data, rows['offset'] + 8 * ordinal)
         return dict(word_offset=at, reference_index=ordinal, reference_hash=f'0x{key:08x}', raw_flags=flags)
 
+    def reference_run(self, start, count):
+        """Read consecutive u32 fields using the same explicit listed authority."""
+        if (type(start) is not int or type(count) is not int or count < 0
+                or not 8 <= start <= self.end or count > (self.end - start) // 4):
+            raise ValueError('bank selection reference run exceeds data region')
+        self.charge(count)  # Reserve requests before allocating the result.
+        if not count:
+            return []
+        locations, rows = self.tables[4], self.tables[3]
+        lo, hi = 0, locations['count']
+        while lo < hi:
+            self.charge()
+            mid = (lo + hi) // 2
+            if _u32(self.data, locations['offset'] + 4 * mid) < start:
+                lo = mid + 1
+            else:
+                hi = mid
+        result = []
+        for i in range(count):
+            at = start + 4 * i
+            while lo < locations['count'] and _u32(self.data, locations['offset'] + 4 * lo) < at:
+                self.charge()
+                lo += 1
+            if lo == locations['count'] or _u32(self.data, locations['offset'] + 4 * lo) != at:
+                result.append(None)
+                continue
+            ordinal = _u32(self.data, at)
+            if ordinal >= rows['count']:
+                raise ValueError('bank selection listed ordinal exceeds rows')
+            self.charge()
+            key, flags = struct.unpack_from('<II', self.data, rows['offset'] + 8 * ordinal)
+            result.append(dict(word_offset=at, reference_index=ordinal,
+                               reference_hash=f'0x{key:08x}', raw_flags=flags))
+            lo += 1
+        return result
+
 
 def collect_companions(data, view, bank_records, *, max_nodes=1000000,
                        max_aux_entries=1000000, _node_consume=None, _directory=None):
-    """Only family86 kind15 self-ID/+16-bank/+12-flag2 triples qualify."""
+    """Read checked kind15 bank-backed or unlisted-all-ones companion profiles."""
     _input(data)
     if view['raw_family'] != 86:
         raise ValueError('bank companions require family86')
     work = _Work(max_nodes, _node_consume)
     directory = _directory or _Directory(data, view, max_aux_entries)
     banks = {r['record_id']: r for r in bank_records if r['profile_status'] == 'validated'}
-    result, refused = [], []
+    result, unbound, refused = [], [], []
     for record in view['records']:
         if record['raw_kind_u8'] != 15 or record['byte_length'] != 20:
             continue
@@ -157,6 +193,14 @@ def collect_companions(data, view, bank_records, *, max_nodes=1000000,
             refused.append(dict(record_id=record['name_hash'], reason='self_id_mismatch'))
             continue
         bank = directory.reference(at + 16)
+        if bank is None and _u32(data, at + 16) == 0xffffffff:
+            companion = directory.reference(at + 12)
+            if companion is not None and companion['raw_flags'] == 2:
+                work.charge()
+                unbound.append(dict(kind15_id=record['name_hash'], kind15_offset=at,
+                    companion_reference=companion, bank_reference_status='unlisted_all_ones',
+                    bank_record_id=None))
+                continue
         if bank is None or bank['raw_flags'] != 4 or bank['reference_hash'] not in banks:
             refused.append(dict(record_id=record['name_hash'], reason='unsupported_bank_reference'))
             continue
@@ -176,7 +220,7 @@ def collect_companions(data, view, bank_records, *, max_nodes=1000000,
         key = _u32(data, table['offset'] + 8 * i)
         if f'0x{key:08x}' in banks:
             referenced.add(f'0x{key:08x}')
-    return dict(companions=result, refused=refused, nodes=work.used,
+    return dict(companions=result, unbound_companions=unbound, refused=refused, nodes=work.used,
         auxiliary_entries=directory.used,
         bank_ids_without_directory_references=sorted(set(banks) - referenced))
 
@@ -224,7 +268,8 @@ def parse_registry(data, name_table, *, max_nodes=1000000, _node_consume=None, _
 
 
 def trace_providers(data, companions, registry, strict_links, *, source=None, max_nodes=1000000,
-                    max_aux_entries=1000000, _view=None, _node_consume=None, _aux_budget=None):
+                    max_aux_entries=1000000, _view=None, _node_consume=None, _aux_budget=None,
+                    _directory=None):
     """Return family166 provider/wave/size/name candidates, never a guessed file."""
     _input(data)
     work = _Work(max_nodes, _node_consume)
@@ -234,7 +279,7 @@ def trace_providers(data, companions, registry, strict_links, *, source=None, ma
         view = _view
     if view['raw_family'] != 166:
         raise ValueError('bank providers require family166')
-    directory = _Directory(data, view, max_aux_entries, _aux_budget)
+    directory = _directory or _Directory(data, view, max_aux_entries, _aux_budget)
     records = {r['name_hash']: r for r in view['records']}
     by_size = defaultdict(list)
     for row in registry['entries']:

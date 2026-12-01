@@ -12,6 +12,8 @@ def configure(parser):
         help='link catalog AWC offsets to native archive entries; no library changes')
     parser.add_argument('--config-links', action='store_true',
         help='also trace bounded native chunk-mapped config candidates; implies --native-links')
+    parser.add_argument('--config-rules', action='store_true',
+        help='inspect native category-rule graphs and curve candidates; implies --config-links; no scheduler')
     parser.add_argument('--exe', metavar='FILE', help='compatible executable for native directories and members')
     parser.add_argument('--native-out', metavar='JSON', help='write the native analysis report atomically')
     parser.add_argument('--native-offset', action='append', default=[], type=lambda n: int(n, 0),
@@ -27,6 +29,7 @@ def configure(parser):
 def requested(args):
     supplied = getattr(args, '_supplied_options', ())
     return (getattr(args, 'native_links', False) or getattr(args, 'config_links', False)
+            or getattr(args, 'config_rules', False)
             or getattr(args, 'native_out', None) is not None
             or getattr(args, 'exe', None) is not None or bool(getattr(args, 'native_offset', ()))
             or any(option.startswith('--native-') for option in supplied))
@@ -91,6 +94,50 @@ def config_queries(catalog):
         result.append(dict(value=row['hash32'], namespace='catalog_name_hash',
                            source=dict(catalog_name_index=index, text=row['text'], kind=row['kind'])))
     return result
+
+
+def recording_file_queries(report, catalog, *, max_nodes=1000000):
+    """Bind complete catalog channel/filename spellings to verified native owners.
+
+    This supplies queries, not station identities or bank-name records. Display
+    titles and shortened AWC stream IDs cannot supply a missing full hash.
+    """
+    from .radio_bank_selection import _Work
+    from .radio_config_banks import _LOCATOR_KEYS
+    work = _Work(max_nodes, None)
+    owners = defaultdict(list)
+    for bank in report['banks']:
+        work.charge()
+        if not bank['confirmed']:
+            continue
+        for owner in bank['owners']:
+            work.charge()
+            if owner['physical_offset'] == bank['offset'] and owner['kind'] == 'file':
+                owners[bank['offset']].append(owner)
+    queries = []
+    for index, recording in enumerate(catalog['data']['recordings']):
+        work.charge()
+        filename, channel = recording.get('native_file'), recording.get('hash_b')
+        if (not filename or not channel or not recording.get('native_name')
+                or recording['archive'] != report['source']):
+            continue
+        # Recheck even for in-memory callers that did not use catalog.load().
+        text = filename['name']
+        h64, h32 = f'{names.hash64(text):016x}', f'{names.joaat(text):08x}'
+        if (filename['hash64'] != '0x' + h64 or filename['hash32'] != '0x' + h32
+                or channel != f'0x{names.joaat(recording["native_name"]):08x}'):
+            raise ValueError('recording query disagrees with complete catalog spellings')
+        entries = []
+        for owner in owners.get(recording['offset'], ()):
+            work.charge()
+            if owner['hash64'] == h64 and owner['hash32'] == h32:
+                entries.append({key:owner[key] for key in _LOCATOR_KEYS if key in owner})
+        if entries:
+            queries.append(dict(channel_query=dict(value=channel[2:],
+                namespace='catalog_internal_name_hash', source=dict(catalog_index=index,
+                    archive=recording['archive'], offset=recording['offset'])),
+                filename_preimage=text, native_entries=entries))
+    return dict(queries=queries, nodes=work.used)
 
 
 def attach_catalog_labels(report, catalog):
@@ -179,7 +226,11 @@ def attach_native_selection_headers(report):
             for owner in bank['owners']:
                 owners[owner['archive_start'], owner['entry_index']].append(bank)
     statuses = defaultdict(int)
-    for resource in report.get('config', {}).get('bank_selection_resources', ()):
+    config = report.get('config', {})
+    resources = [(resource, 'bank_selection_') for resource in config.get('bank_selection_resources', ())]
+    resources += [(resource, 'alias_wave_selection_') for resource in config.get('alias_wave_resources', ())]
+    resources += [(resource, 'recording_wave_selection_') for resource in config.get('recording_wave_resources', ())]
+    for resource, prefix in resources:
         for path in resource['paths']:
             compatible = []
             for entry in path['native_entries']:
@@ -189,7 +240,9 @@ def attach_native_selection_headers(report):
                     catalog_recording_indices=bank['catalog_recording_indices']) for bank in found]
                 if any(row['stream_id29_matches'] for row in entry['awc_checks']):
                     compatible.append(entry)
-            if path.get('provider_definition_count', 1) > 1:
+            if path.get('wave_definition_count', 1) > 1:
+                status = 'ambiguous_wave_definitions'
+            elif path.get('provider_definition_count', 1) > 1:
                 status = 'ambiguous_provider_definitions'
             elif len(compatible) == 1:
                 status = 'unique_native_candidate'
@@ -201,14 +254,99 @@ def attach_native_selection_headers(report):
             path['catalog_recording_indices'] = sorted({i for entry in compatible
                 for check in entry['awc_checks'] if check['stream_id29_matches']
                 for i in check['catalog_recording_indices']})
-            statuses[status] += 1
+            statuses[prefix + status] += 1
     report.get('config', {}).setdefault('summary', {}).update(
-        {'bank_selection_' + key: value for key, value in statuses.items()})
+        statuses)
+
+
+def attach_station_companion_bindings(report, *, max_nodes=1000000):
+    """Attach labels/file-candidate locators to stored routes, never playlists."""
+    from . import audio_config
+    from .radio_bank_selection import _Work, _source_key
+    config = report.get('config', {})
+    if not config.get('station_companion_resources'):
+        return
+    counters = config.setdefault('work', {})
+    remaining = max_nodes - counters.get('nodes', 0)
+    if remaining <= 0:
+        raise audio_config.ConfigLimitError('station companion bindings exhaust node budget')
+    def consume(count):
+        counters['nodes'] = counters.get('nodes', 0) + count
+    work = _Work(remaining, consume)
+    labels = {}
+    for resource in config.get('station_resources', ()):
+        for station in resource['stations']:
+            work.charge()
+            labels[_source_key(resource['source']), station['record_id']] = station.get(
+                'catalog_station_candidates', [])
+    files = defaultdict(list)
+    for field in ('bank_selection_resources', 'alias_wave_resources', 'recording_wave_resources'):
+        for resource_index, resource in enumerate(config.get(field, ())):
+            for path_index, path in enumerate(resource['paths']):
+                work.charge()
+                if not path['native_entries']:
+                    continue
+                if field == 'bank_selection_resources':
+                    parents = [(path['source'], path['kind15_id'], path['kind15_offset'], path['provider_key'])]
+                else:
+                    parents = [(parent['source'], parent['kind15_id'], parent['kind15_offset'], provider['provider_key'])
+                        for provider in path['provider_paths'] for parent in provider['kind15_parents']
+                        if parent['companion_reference']['reference_hash'] == provider['provider_key']]
+                for source, parent_id, offset, provider in parents:
+                    work.charge()
+                    files[_source_key(source), parent_id, offset, provider].append(dict(
+                        resource_kind=field, resource_index=resource_index, path_index=path_index,
+                        native_selection_status=path['native_selection_status'],
+                        bank_binding=path.get('bank_binding', path.get('recording_binding', 'stored_bank_reference')),
+                        catalog_recording_indices=list(path['catalog_recording_indices'])))
+    named = 0
+    recordings = set()
+    for resource in config['station_companion_resources']:
+        source = _source_key(resource['source'])
+        for path in resource['paths']:
+            work.charge()
+            path['catalog_station_candidates'] = list(labels.get((source, path['station_record_id']), ()))
+            key = (source, path['kind15_id'], path['kind15_offset'],
+                   path['companion_reference']['reference_hash'])
+            candidates = files.get(key, ())
+            work.charge(len(candidates))
+            path['file_path_candidates'] = [dict(candidate) for candidate in candidates]
+            path['catalog_recording_indices'] = sorted({i for candidate in candidates
+                for i in candidate['catalog_recording_indices']})
+            recordings.update(path['catalog_recording_indices'])
+            named += bool(path['catalog_station_candidates'])
+    counters['station_companion_binding_nodes'] = work.used
+    config.setdefault('summary', {}).update(station_companion_named_paths=named,
+        station_companion_catalog_recordings=len(recordings))
+
+
+def attach_profile_associations(report, catalog, *, max_nodes=1000000):
+    """Keep recording-set corroboration separate from native name labels."""
+    from . import audio_config, radio_profile_keys
+    config = report.get('config', {})
+    if not config.get('station_companion_resources'):
+        return
+    counters = config['work']
+    remaining = max_nodes - counters['nodes']
+    if remaining <= 0:
+        raise audio_config.ConfigLimitError('profile recording-set comparison exhausts node budget')
+    def consume(count):
+        counters['nodes'] += count
+    comparison = radio_profile_keys.recording_set_associations(report, catalog,
+        max_nodes=remaining, _node_consume=consume)
+    config['station_profile_associations'] = comparison
+    counters['profile_association_nodes'] = comparison['nodes']
+    summary = comparison['summary']
+    config.setdefault('summary', {}).update(
+        recording_set_profile_associations=summary.get('recording_set_corroborated', 0),
+        ambiguous_recording_set_profiles=summary.get('ambiguous_catalog_recording_sets', 0))
 
 
 def run(args):
     from .cli import _check_output_paths
     try:
+        if getattr(args,'config_rules',False):
+            args.config_links = True
         if not (args.native_links or args.config_links):
             raise ValueError('native analysis options require --native-links or --config-links')
         if any((args.out, args.audio_dir, args.list, args.list_tracks, args.list_credits,
@@ -250,15 +388,24 @@ def run(args):
             from . import radio_archive_config
             owners = {(r['archive_start'], r['entry_index']): r
                       for bank in report['banks'] if bank['confirmed'] for r in bank['owners']}
+            recording_queries = recording_file_queries(report, catalog, max_nodes=args.native_max_nodes)
+            remaining = args.native_max_nodes - recording_queries['nodes']
+            if remaining <= 0:
+                raise ValueError('recording queries exhaust native config node budget')
             report['config'] = radio_archive_config.inspect_entries(archive,
                 config_selections(report), args.exe, native_entries=list(owners.values()),
-                full32_queries=config_queries(catalog), max_nodes=args.native_max_nodes,
+                full32_queries=config_queries(catalog), max_nodes=remaining,
                 max_aux_entries=args.native_max_aux_entries, expected_source_identity=before,
-                bank_entries=report['entries'])
+                bank_entries=report['entries'], recording_files=recording_queries['queries'],
+                with_rules=getattr(args,'config_rules',False))
+            report['config']['work']['nodes'] += recording_queries['nodes']
+            report['config']['work']['recording_query_nodes'] = recording_queries['nodes']
             report['config_selection_scope'] = 'native chunk-mapped non-archive candidates only'
             attach_header_bindings(report)
             attach_station_bindings(report, catalog)
             attach_native_selection_headers(report)
+            attach_station_companion_bindings(report, max_nodes=args.native_max_nodes)
+            attach_profile_associations(report, catalog, max_nodes=args.native_max_nodes)
             if report['config']['status'] != 'parsed':
                 report['complete'] = False
         if rpf9_payload._fingerprint(archive) != before:

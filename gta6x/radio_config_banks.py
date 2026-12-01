@@ -78,14 +78,22 @@ def _native_index(bank_entries, budget):
     return result
 
 
-def _records(data, source, budget):
+def _records(data, source, budget, prepared=None):
     if not isinstance(data, bytes) or not 4 <= len(data) <= audio_config.MAX_RESOURCE:
         raise ValueError('bank-name resource must be bounded decoded bytes')
     budget.charge('resources')
     if struct.unpack_from('<I', data)[0] != 86:
         return []
-    view = audio_config.parse_index(data, max_nodes=budget.limit - budget.work['nodes'])
-    budget.charge('indexed_nodes', view['nodes'])
+    if prepared is None:
+        view = audio_config.parse_index(data, max_nodes=budget.limit - budget.work['nodes'])
+        budget.charge('indexed_nodes', view['nodes'])
+    else:
+        budget.charge('prepared_indexes')
+        if (not isinstance(prepared, dict) or prepared.get('raw_family') != 86
+                or prepared.get('byte_length') != len(data)
+                or prepared.get('sha256') != hashlib.sha256(data).hexdigest()):
+            raise ValueError('prepared bank index disagrees with source bytes')
+        view = prepared
     output = []
     for record in view['records']:
         if record['raw_kind_u8'] != 12:
@@ -170,7 +178,7 @@ def _filename_aliases(text, native, h32_values, budget):
     return result
 
 
-def link_resources(resources, *, bank_entries=(), max_nodes=1_000_000):
+def link_resources(resources, *, bank_entries=(), max_nodes=1_000_000, _prepared_indexes=None):
     """Link stored fields and separately expose provisional filename aliases.
 
     Both complete Murmur64 and JOAAT32 must match the same native file entry.
@@ -181,10 +189,14 @@ def link_resources(resources, *, bank_entries=(), max_nodes=1_000_000):
     Empty resources still validate bank_entries before any caller body read.
     """
     budget = _Budget(max_nodes)
+    if _prepared_indexes is not None and (not isinstance(resources, (list, tuple))
+            or not isinstance(_prepared_indexes, (list, tuple))
+            or len(resources) != len(_prepared_indexes)):
+        raise ValueError('prepared bank indexes must correspond to input resources')
     native = _native_index(bank_entries, budget)
     records, links, aliases, total = [], [], [], 0
     native_h32 = None
-    for resource in resources:
+    for ordinal, resource in enumerate(resources):
         if not isinstance(resource, dict):
             raise ValueError('bank-name resources must be decoded resource metadata')
         source = _source(resource.get('source', {}))
@@ -194,7 +206,8 @@ def link_resources(resources, *, bank_entries=(), max_nodes=1_000_000):
         total += len(data)
         if total > MAX_TOTAL_BYTES:
             raise audio_config.ConfigLimitError('bank-name resources exceed aggregate byte limit')
-        parsed = _records(data, source, budget)
+        parsed = _records(data, source, budget,
+                          None if _prepared_indexes is None else _prepared_indexes[ordinal])
         records.extend(parsed)
         if not native:
             continue
