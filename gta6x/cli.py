@@ -232,6 +232,8 @@ def cmd_rpf9(args) -> int:
             raise ValueError('reader budgets must be positive; --max must be nonnegative')
         if collection and (args.extract is not None or args.output is not None):
             raise ValueError('collection options cannot combine with --extract or --output')
+        if args.extract is not None and (args.lookup_hashes or args.names):
+            raise ValueError('--lookup-hashes and --names apply to listings or batch export')
         if args.extract_all != (args.output_dir is not None):
             raise ValueError('--extract-all and --output-dir must be supplied together')
         if not collection and (args.kind or args.member_hash or args.member_type):
@@ -248,13 +250,13 @@ def cmd_rpf9(args) -> int:
                 continue
             if not destination_path.strip() or '\x00' in destination_path:
                 raise ValueError(f'{option} must name a nonempty file')
-            for source in (args.path, args.exe):
+            for source in (args.path, args.exe, args.names):
                 if source is None:
                     continue
                 if os.path.realpath(destination_path) == os.path.realpath(source) or (
                         os.path.exists(destination_path) and os.path.exists(source)
                         and os.path.samefile(destination_path, source)):
-                    raise ValueError(f'{option} must not overwrite the archive or executable')
+                    raise ValueError(f'{option} must not overwrite an archive, executable or name dictionary')
             if os.path.isdir(destination_path):
                 raise ValueError(f'{option} must name a file, not a directory')
         if args.out is not None and args.output is not None and (
@@ -262,6 +264,10 @@ def cmd_rpf9(args) -> int:
                     os.path.exists(args.out) and os.path.exists(args.output)
                     and os.path.samefile(args.out, args.output))):
             raise ValueError('--out JSON report must not alias --output member data')
+        name_index = None
+        if args.names:
+            from . import rpf9_labels
+            name_index = rpf9_labels.load(args.names)
         if collection:
             from . import rpf9_walk
             if args.out is not None and args.output_dir is not None:
@@ -279,7 +285,8 @@ def cmd_rpf9(args) -> int:
             report = rpf9_walk.inspect_archive(args.path, args.exe, start=args.offset,
                 length=args.length, recursive=args.recursive, census_only=args.census,
                 output_dir=args.output_dir, kinds=args.kind, hashes=args.member_hash,
-                types=args.member_type, limits=limits)
+                types=args.member_type, limits=limits,
+                with_lookup_hashes=args.lookup_hashes, name_index=name_index)
         elif extracting:
             from . import rpf9_payload
             result = rpf9_payload.extract_member(
@@ -289,11 +296,31 @@ def cmd_rpf9(args) -> int:
                 max_stored_bytes=args.max_stored_bytes, max_chunks=args.max_chunks,
                 max_entries=args.max_entries, max_directory_bytes=args.max_directory_bytes)
             report = result.as_dict()
+        elif args.lookup_hashes:
+            from . import rpf9_names
+            lookup = rpf9_names.read_lookup_hashes(args.path, args.exe,
+                start=args.offset, length=args.length, max_entries=args.max_entries,
+                max_directory_bytes=args.max_directory_bytes)
+            report = lookup.directory.as_dict()
+            report['lookup_table_index'] = lookup.lookup_table_index
+            report['lookup_hashes_decoded'] = True
+            for entry, value in zip(report['entries'], lookup.entries):
+                entry.update(lookup_hash=value.lookup_hash, lookup_status=value.status,
+                             lookup_parameter_index=value.parameter_index)
         else:
             directory = rpf9.read_directory(
                 args.path, executable=args.exe, start=args.offset, length=args.length,
                 max_entries=args.max_entries, max_directory_bytes=args.max_directory_bytes)
             report = directory.as_dict()
+        if name_index is not None and not collection:
+            count = 0
+            for entry in report['entries']:
+                candidates = name_index.candidates(entry, entry.get('lookup_hash'))
+                count += len(candidates)
+                if count > rpf9_labels.MAX_REPORT_CANDIDATES:
+                    raise ValueError('directory exceeds name candidate budget')
+                entry['name_candidates'] = candidates
+            report['name_dictionary_sha256'] = name_index.sha256
         serialized = json.dumps(report, indent=2) + '\n'
         if args.out is not None:
             import tempfile
@@ -333,9 +360,20 @@ def cmd_rpf9(args) -> int:
             print(f"{work.get('extracted', 0):,} members exported to {args.output_dir}")
         if not args.census:
             entries = report['entries'] if args.max == 0 else report['entries'][:args.max]
-            print(table([[str(row['archive_id']), str(row['index']), row['kind'],
-                row['hash64'] or row['hash32'] or '-', str(row['size'])] for row in entries],
-                ['archive', 'entry', 'kind', 'hash', 'size'], 'rrllr'))
+            rows = [[str(row['archive_id']), str(row['index']), row['kind'],
+                row['hash64'] or row['hash32'] or '-', str(row['size'])] for row in entries]
+            headers, alignment = ['archive', 'entry', 'kind', 'hash', 'size'], 'rrllr'
+            if args.lookup_hashes:
+                headers.append('lookup hash')
+                alignment += 'l'
+                for row, entry in zip(rows, entries):
+                    row.append(entry.get('lookup_hash') or '-')
+            if name_index is not None:
+                headers.append('name candidates')
+                alignment += 'l'
+                for row, entry in zip(rows, entries):
+                    row.append(' | '.join(sorted({v['text'] for v in entry['name_candidates']})) or '-')
+            print(table(rows, headers, alignment))
         else:
             print(json.dumps(report['coverage'], indent=2))
         if not report['complete']:
@@ -359,7 +397,18 @@ def cmd_rpf9(args) -> int:
                      str(entry.get('offset', '-')),
                      str(entry.get('stored_size', '-')),
                      str(entry.get('size', '-'))])
-    print(table(rows, ['entry', 'name / hash', 'kind', 'offset', 'stored', 'size'], 'rllrrr'))
+    headers, alignment = ['entry', 'name / hash', 'kind', 'offset', 'stored', 'size'], 'rllrrr'
+    if args.lookup_hashes:
+        headers.append('lookup hash')
+        alignment += 'l'
+        for row, entry in zip(rows, shown):
+            row.append(entry.get('lookup_hash') or '-')
+    if name_index is not None:
+        headers.append('name candidates')
+        alignment += 'l'
+        for row, entry in zip(rows, shown):
+            row.append(' | '.join(sorted({v['text'] for v in entry['name_candidates']})) or '-')
+    print(table(rows, headers, alignment))
     print(f'\n{len(entries):,} directory entries; {len(shown):,} shown')
     if 'signature_status' in report:
         print(f"Signature status: {report['signature_status']}")
@@ -6945,6 +6994,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help='live decoded-child archive disk budget (default: 256 MiB)')
     p.add_argument('--max-total-chunks', type=int, default=8_000_000,
                    help='shared metadata chunk-work budget (default: 8000000)')
+    p.add_argument('--lookup-hashes', action='store_true',
+                   help='decode the known lookup parameter column without inferring filenames')
+    p.add_argument('--names', help='explicit local name dictionary; show verified hash preimage candidates')
     p.set_defaults(func=cmd_rpf9)
 
     p = sub.add_parser("resources", help="RDS5 (.ttpf) header summary")

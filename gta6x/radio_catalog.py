@@ -75,6 +75,19 @@ def parse(data):
         if 'hash_b' in row:
             if row['hash_b'] != f'0x{names.joaat(text):08x}' or not text:
                 raise ValueError('radio native name differs from its full hash')
+        if type(row.get('credit_from_name', True)) is not bool:
+            raise ValueError('radio credit_from_name must be boolean')
+        native_file = row.get('native_file')
+        if native_file is not None:
+            if not isinstance(native_file, dict) or set(native_file) != {'name', 'hash32', 'hash64'}:
+                raise ValueError('invalid native radio filename metadata')
+            filename = _text(native_file.get('name'), 'native filename', 512)
+            if ('/' in filename or '\\' in filename or filename in ('.', '..')
+                    or not filename.lower().endswith('.awc')):
+                raise ValueError('native radio filename must be an AWC basename')
+            if (native_file.get('hash32') != f'0x{names.joaat(filename):08x}'
+                    or native_file.get('hash64') != f'0x{names.hash64(filename):016x}'):
+                raise ValueError('native radio filename hashes differ from its spelling')
         chapters = row.get('reference_chapters', [])
         if not isinstance(chapters, list) or len(chapters) > 10000:
             raise ValueError('invalid radio reference chapters')
@@ -390,14 +403,16 @@ def _artist_key(text):
 def label(catalog, recording, station=None):
     """Display credit research with explicit context/variant/conflict evidence."""
     raw_name = recording['native_name']
-    bucket = catalog['credit_index'].get(int(recording.get('hash_b', '0'), 16), [])
+    credit_key = int(recording.get('hash_b', '0'), 16)
+    use_name = recording.get('credit_from_name', True)
+    bucket = catalog['credit_index'].get(credit_key, []) if use_name else []
     work_alias = False
     title_alias = False
-    if not bucket:
-        bucket = catalog['work_index'].get(int(recording.get('hash_b', '0'), 16), [])
+    if not bucket and use_name:
+        bucket = catalog['work_index'].get(credit_key, [])
         work_alias = bool(bucket)
-    if not bucket:
-        bucket = catalog['alias_index'].get(int(recording.get('hash_b', '0'), 16), [])
+    if not bucket and use_name:
+        bucket = catalog['alias_index'].get(credit_key, [])
         title_alias = bool(bucket)
     identities = {(r['title'], r['artist']) for r in bucket}
     preferred = [r for r in bucket if station and station.casefold() in
@@ -502,14 +517,23 @@ def public_credits(catalog, contexts=(), songs=(), *, maximum=None, order='catal
 
 def name_dictionary(catalog):
     """Compatibility with the existing names lookup command; aliases stay plural."""
-    hashes = {}
+    hashes, hashes64 = {}, {}
     for row in catalog['data']['names']:
         source = row['kind'] + ': ' + row['source']
         pair = [row['text'], source]
         bucket = hashes.setdefault(row['hash32'][2:], [])
         if pair not in bucket:
             bucket.append(pair)
-    return dict(format='gta6x-radio-name-dictionary-v1', hashes=hashes, exact={}, hashes64={},
+    for recording in catalog['data']['recordings']:
+        native_file = recording.get('native_file')
+        if native_file is None:
+            continue
+        pair = [native_file['name'], 'native_file: verified filename hashes']
+        for table, field in ((hashes, 'hash32'), (hashes64, 'hash64')):
+            bucket = table.setdefault(native_file[field][2:], [])
+            if pair not in bucket:
+                bucket.append(list(pair))
+    return dict(format='gta6x-radio-name-dictionary-v1', hashes=hashes, exact={}, hashes64=hashes64,
                 catalog_sha256=catalog['sha256'], evidence='Name preimages only; native meanings unconfirmed')
 
 
@@ -558,7 +582,8 @@ def select(catalog, stations=(), *, include_imaging=False, include_unassigned=Fa
                     if row['credit_status'] == 'ambiguous_credits'
                     or row.get('recording_credit') and row['credit_conflicts']
                     or _artist_key(c['artist']) == _artist_key(row['artist'])]
-                text = ' '.join([row['title'], row['artist'], row.get('composer', ''), row['native_name'], row.get('hash_b', '')]
+                text = ' '.join([row['title'], row['artist'], row.get('composer', ''), row['native_name'], row.get('hash_b', ''),
+                    row.get('native_file', {}).get('name', '')]
                     + [v for c in alternatives for v in (c['title'], c['artist'])]
                     + [v for c in row.get('broadcast_cuts', []) for v in (c['title'], c['artist'])]).casefold()
                 if any(q in text for q in song_queries):

@@ -122,7 +122,7 @@ class _Output:
 
 def inspect_archive(path, executable=None, *, start=0, length=None, recursive=False,
                     census_only=False, output_dir=None, kinds=(), hashes=(), types=(),
-                    limits=None):
+                    limits=None, with_lookup_hashes=False, name_index=None):
     """Index one bounded archive tree and optionally export selected members.
 
     Metadata support is a structural assessment, never a payload integrity claim.
@@ -147,6 +147,12 @@ def inspect_archive(path, executable=None, *, start=0, length=None, recursive=Fa
                   for f in fields(limits)}, archives=[], entries=[], errors=[], complete=True,
                   payload_validation='only successfully extracted/materialized members',
                   filters=dict(kinds=sorted(kinds), hashes=sorted(hashes), types=sorted(types)))
+    if with_lookup_hashes:
+        report['lookup_hashes_requested'] = True
+    if name_index is not None:
+        from . import rpf9_labels
+        report['name_dictionary_sha256'] = name_index.sha256
+        report['max_name_candidates'] = rpf9_labels.MAX_REPORT_CANDIDATES
     work = Counter()
     counts = {key: Counter() for key in ('kinds', 'layouts', 'types', 'chunk_profiles',
               'chunk_codecs', 'cipher_types', 'cipher_ids', 'metadata_refusals')}
@@ -215,6 +221,24 @@ def inspect_archive(path, executable=None, *, start=0, length=None, recursive=Fa
                 node['status'] = 'duplicate'
                 return
             seen.add(key)
+            lookup_rows = None
+            if with_lookup_hashes:
+                from . import rpf9_names
+                try:
+                    lookup = rpf9_names.read_lookup_hashes(source, executable,
+                        start=directory.start, length=directory.length,
+                        max_entries=max(1, len(directory.entries)),
+                        max_directory_bytes=directory.header.index_size)
+                    if (lookup.directory.header != directory.header
+                            or lookup.directory.entries != directory.entries
+                            or _identity(source) != identity):
+                        raise rpf9.RPF9Error('archive changed while reading lookup hashes',
+                                            code='rpf9.walk.source_changed')
+                    lookup_rows = lookup.entries
+                    node['lookup_table_index'] = lookup.lookup_table_index
+                except (OSError, ValueError) as error:
+                    node['lookup_error'] = _error(error)
+                    failure(error, archive_id)
             for entry in directory.entries:
                 if _identity(source) != identity:
                     raise rpf9.RPF9Error('archive changed during traversal',
@@ -229,6 +253,20 @@ def inspect_archive(path, executable=None, *, start=0, length=None, recursive=Fa
                 # and classify the member.
                 row.pop('raw_file_words', None)
                 row.pop('table_indices', None)
+                lookup_hash = None
+                if with_lookup_hashes:
+                    value = None if lookup_rows is None else lookup_rows[entry.index]
+                    lookup_hash = None if value is None else value.lookup_hash
+                    row.update(lookup_hash=lookup_hash,
+                        lookup_status='unsupported' if value is None else value.status,
+                        lookup_parameter_index=None if value is None else value.parameter_index)
+                if name_index is not None:
+                    candidates = name_index.candidates(row, lookup_hash)
+                    if work['name_candidates'] + len(candidates) > rpf9_labels.MAX_REPORT_CANDIDATES:
+                        raise _Stop(rpf9.RPF9Error('collection exceeds name candidate budget',
+                            code='rpf9.walk.name_candidates_budget'))
+                    work['name_candidates'] += len(candidates)
+                    row['name_candidates'] = candidates
                 for category, value in (('kinds', entry.kind), ('layouts', entry.record_layout),
                         ('types', str(entry.type)), ('chunk_profiles', str(info['chunk_profile'])),
                         ('cipher_types', str(info['cipher_type'])), ('cipher_ids', str(info['cipher_id']))):
@@ -238,7 +276,8 @@ def inspect_archive(path, executable=None, *, start=0, length=None, recursive=Fa
                 if not info['supported']:
                     counts['metadata_refusals'][info['refusal_code']] += 1
                 selected = ((entry.kind in kinds if kinds else entry.kind != 'archive')
-                    and (not hashes or entry.hash64 in hashes or entry.hash32 in hashes)
+                    and (not hashes or entry.hash64 in hashes or entry.hash32 in hashes
+                         or lookup_hash is not None and lookup_hash in hashes)
                     and (not types or entry.type in types))
                 row['selected'] = selected
                 if not census_only or output is not None:

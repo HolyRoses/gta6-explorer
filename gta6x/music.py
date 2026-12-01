@@ -1,10 +1,12 @@
 """Music/radio record table in the `audio.rpf` config blob.
 
-The config is a set of zlib streams before the first AWC bank. Its records are
-46-byte entries; the marker is at +4 and the real duration is the u32 four
-bytes before it. `hash B` is joaat(normalized track name) and the AWC stream id
-is its low 29 bits. This module extracts record-level metadata only: names are
-not recovered and no playback order is inferred.
+This legacy marker scan identifies 46-byte windows across adjacent provider and
+wave records. The marker is at +4 and the duration u32 is four bytes before it.
+`hash B` is the channel-name hash, whose low29 bits match an AWC stream ID;
+`hash A` is a native BankSizes key. The historical `config_id` field contains
+only the low16 bits of a full32 reference ordinal, not a stable object ID.
+Native indexed bank selection follows the complete stored reference instead.
+No playback order is inferred by this marker scan.
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ def _duration_range(min_ms, max_ms):
 
 
 def scan(blob: bytes, min_ms: int = 20_000, max_ms: int = 2_000_000) -> Iterator[MusicRecord]:
-    """Yield plausible 46-byte music records from one joined config blob."""
+    """Yield legacy guarded music windows, without assuming object boundaries."""
     _duration_range(min_ms, max_ms)
     at = 4
     size = len(blob)

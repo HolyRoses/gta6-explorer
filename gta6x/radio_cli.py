@@ -36,10 +36,15 @@ def configure(subparsers):
     p.add_argument('--ffprobe', metavar='FILE', help='ffprobe executable (default PATH)')
     p.add_argument('--timeout', type=int, default=1800, help='per media-tool timeout in seconds (default1800)')
     p.add_argument('--max-records', type=int, default=1000000, help='native metadata/packet work limit per bank')
+    from . import radio_native_cli
+    radio_native_cli.configure(p)
     p.set_defaults(func=run)
 
 
 def run(args):
+    from . import radio_native_cli
+    if radio_native_cli.requested(args):
+        return radio_native_cli.run(args)
     from .cli import _check_output_paths, table
     try:
         for key in ('catalog', 'out', 'archive', 'audio_dir', 'catalog_out', 'names_out'):

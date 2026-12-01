@@ -71,6 +71,8 @@ python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe \
   --recursive --census
 python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe \
   --recursive --extract-all --output-dir ./exports/archive-members
+python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe \
+  --lookup-hashes --names /path/to/names.json
 ```
 
 Batch export requires a new destination under an existing parent directory. It
@@ -81,6 +83,12 @@ default; archive containers require `--kind archive`. `--recursive --out FILE`
 saves the complete tree index. Census reports metadata recognition, not proof
 that every payload decodes. Traversal and extraction have shared work budgets;
 incomplete runs report their refusals and exit 1.
+
+`--lookup-hashes` exposes the separately stored native lookup key and enables
+matching it with `--hash` in batch exports. Optional `--names` reads a local
+`names build` dictionary and shows verified hash preimage candidates, including
+which field matched. Lookup keys can be shared; candidates do not establish
+original filenames or change export filenames.
 
 The reader loads cipher material into memory without executing the game or using
 an external archive tool. No keys or tables are bundled or extracted to disk.
@@ -217,7 +225,26 @@ python3 -m gta6x radio --station "The Sniper of La Perle" --out ./exports/sniper
 python3 -m gta6x radio --station "Weazel News" --out ./exports/weazel-news
 python3 -m gta6x radio --list-tracks --station "Flash FM"
 python3 -m gta6x radio --names-out ./radio-names.json
+python3 -m gta6x radio --config-links --exe /path/to/game.exe \
+  --native-out ./exports/radio-native.json
 ```
+
+The bundled catalog keeps recovered channel names separate from display credits
+and verified native filenames. `--names-out` includes 32-bit channel/filename
+hashes and 64-bit filename hashes for use with the name lookup tools.
+
+`--native-links` checks catalog recordings against native archive entries and
+AWC headers. `--config-links` also traces supported config records, stored
+bank-name matches, station-record reference paths and companion/provider links
+through named bank-size registries. File candidates require complete filename
+hashes, exact sizes and compatible AWC headers; conflicts remain visible.
+Playback roles and order
+remain unresolved. These metadata-only reports preserve unknowns and conflicts;
+they do not change credits or playlists. Unsupported config formats produce a
+partial report and exit 1. These modes require the compatible local executable
+for encrypted directories and members, but do not require FFmpeg.
+Misspelled bank names can produce separate provisional filename-alias candidates;
+each candidate must match both complete native filename hashes.
 
 Open `playlists/All Stations.m3u8` or an individual station playlist in VLC.
 All Stations leaves out talk stations. `All Stations with Talk Shows.m3u8`
