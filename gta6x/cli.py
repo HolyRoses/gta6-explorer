@@ -223,12 +223,19 @@ def cmd_rpf9(args) -> int:
     from . import rpf9
 
     try:
+        collection = args.recursive or args.census or args.extract_all
         if args.offset < 0 or (args.length is not None and args.length <= 0):
             raise ValueError('--offset must be nonnegative and --length must be positive')
         if args.offset and args.length is None:
             raise ValueError('a nested --offset requires an explicit --length')
         if args.max_entries <= 0 or args.max_directory_bytes <= 0 or args.max < 0:
             raise ValueError('reader budgets must be positive; --max must be nonnegative')
+        if collection and (args.extract is not None or args.output is not None):
+            raise ValueError('collection options cannot combine with --extract or --output')
+        if args.extract_all != (args.output_dir is not None):
+            raise ValueError('--extract-all and --output-dir must be supplied together')
+        if not collection and (args.kind or args.member_hash or args.member_type):
+            raise ValueError('collection filters require --recursive, --census or --extract-all')
         extracting = args.extract is not None
         if extracting != (args.output is not None):
             raise ValueError('--extract and --output must be supplied together')
@@ -255,7 +262,25 @@ def cmd_rpf9(args) -> int:
                     os.path.exists(args.out) and os.path.exists(args.output)
                     and os.path.samefile(args.out, args.output))):
             raise ValueError('--out JSON report must not alias --output member data')
-        if extracting:
+        if collection:
+            from . import rpf9_walk
+            if args.out is not None and args.output_dir is not None:
+                destination = os.path.realpath(args.output_dir)
+                if os.path.commonpath((destination, os.path.realpath(args.out))) == destination:
+                    raise ValueError('--out must be outside the batch directory; it already contains manifest.json')
+            limits = rpf9_walk.WalkLimits(max_depth=args.max_depth,
+                max_archives=args.max_archives, max_entries=args.max_entries,
+                max_directory_bytes=args.max_directory_bytes,
+                max_member_output=args.max_output_bytes, max_member_stored=args.max_stored_bytes,
+                max_total_output=args.max_total_output_bytes,
+                max_total_stored=args.max_total_stored_bytes,
+                max_temp_bytes=args.max_temp_bytes, max_chunks=args.max_chunks,
+                max_total_chunks=args.max_total_chunks)
+            report = rpf9_walk.inspect_archive(args.path, args.exe, start=args.offset,
+                length=args.length, recursive=args.recursive, census_only=args.census,
+                output_dir=args.output_dir, kinds=args.kind, hashes=args.member_hash,
+                types=args.member_type, limits=limits)
+        elif extracting:
             from . import rpf9_payload
             result = rpf9_payload.extract_member(
                 args.path, args.extract, args.output, executable=args.exe,
@@ -300,7 +325,22 @@ def cmd_rpf9(args) -> int:
 
     if args.json:
         print(serialized, end='')
-        return 0
+        return int(collection and not report['complete'])
+    if collection:
+        work = report['work']
+        print(f"{work.get('archives', 0):,} archives; {work.get('entries', 0):,} entries indexed")
+        if args.extract_all:
+            print(f"{work.get('extracted', 0):,} members exported to {args.output_dir}")
+        if not args.census:
+            entries = report['entries'] if args.max == 0 else report['entries'][:args.max]
+            print(table([[str(row['archive_id']), str(row['index']), row['kind'],
+                row['hash64'] or row['hash32'] or '-', str(row['size'])] for row in entries],
+                ['archive', 'entry', 'kind', 'hash', 'size'], 'rrllr'))
+        else:
+            print(json.dumps(report['coverage'], indent=2))
+        if not report['complete']:
+            eprint(f"Incomplete collection: {len(report['errors'])} refusal(s); use --json or --out for details")
+        return int(not report['complete'])
     if extracting:
         print(f"Extracted member {report['entry_index']}: {report['size']:,} bytes")
         print(f"SHA-256: {report['sha256']}")
@@ -6882,6 +6922,29 @@ def build_parser() -> argparse.ArgumentParser:
                    help='stored member byte budget (default: %(default)s)')
     p.add_argument('--max-chunks', type=int, default=65536,
                    help='member chunk count budget (default: %(default)s)')
+    p.add_argument('--recursive', action='store_true',
+                   help='index nested archive entries within their declared bounds')
+    p.add_argument('--census', action='store_true',
+                   help='summarize member metadata coverage; add --recursive to include children')
+    p.add_argument('--extract-all', action='store_true',
+                   help='export selected members; add --recursive to include children')
+    p.add_argument('--output-dir', help='new batch destination directory; includes manifest.json')
+    p.add_argument('--kind', action='append', choices=('file', 'resource', 'archive'), default=[],
+                   help='select export kind (repeatable; default: files and resources)')
+    p.add_argument('--hash', dest='member_hash', action='append', default=[],
+                   help='select exact 32/64-bit hexadecimal member hash (repeatable)')
+    p.add_argument('--type', dest='member_type', action='append', default=[],
+                   type=lambda value: int(value, 0), help='select native type byte (repeatable)')
+    p.add_argument('--max-depth', type=int, default=16, help='nested depth budget; root is 0 (default: 16)')
+    p.add_argument('--max-archives', type=int, default=4096, help='shared archive-attempt budget (default: 4096)')
+    p.add_argument('--max-total-output-bytes', type=lambda value: int(value, 0), default=1024**3,
+                   help='shared decoded-work budget, including temporary archives (default: 1 GiB)')
+    p.add_argument('--max-total-stored-bytes', type=lambda value: int(value, 0), default=1024**3,
+                   help='shared member-read budget, including failed attempts (default: 1 GiB)')
+    p.add_argument('--max-temp-bytes', type=lambda value: int(value, 0), default=256*1024**2,
+                   help='live decoded-child archive disk budget (default: 256 MiB)')
+    p.add_argument('--max-total-chunks', type=int, default=8_000_000,
+                   help='shared metadata chunk-work budget (default: 8000000)')
     p.set_defaults(func=cmd_rpf9)
 
     p = sub.add_parser("resources", help="RDS5 (.ttpf) header summary")

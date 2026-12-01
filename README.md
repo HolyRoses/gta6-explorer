@@ -12,7 +12,7 @@ and world exports, and supported audio-to-WAV conversion.
 
 | Area | What you can do |
 | --- | --- |
-| **Archives** | Inspect native RPF9 directories, including bounded nested archives; export JSON metadata and supported member payloads. |
+| **Archives** | Recursively index native RPF9 archives, summarize decoding coverage and batch-export supported members with hash manifests. |
 | **Textures** | List streamed and embedded textures; export supported mip chains, arrays and cubemaps to DDS; generate PNG previews, including BC1–BC7. Inspect DDS files and export selected planes without re-encoding. |
 | **Audio and music** | Inspect archived or extracted AWC streams and music channels; extract native payloads; remux supported Opus to playable Ogg; export supported WAV audio with libopus. Browse audio-config records and TRACKID chapter metadata. |
 | **Radio libraries** | Extract researched stations with named, tagged files; build portable VLC playlists, continuous broadcasts, chapter splits, CUE sheets and marker sidecars. Includes a bundled song/station name-and-hash catalog. |
@@ -67,7 +67,20 @@ python3 -m gta6x --json rpf9 "$GTA6_ROOT/appdata0.rpf" \
   --exe /path/to/game.exe --out ./exports/directory.json
 python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe \
   --extract 0 --output ./exports/member.bin
+python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe \
+  --recursive --census
+python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe \
+  --recursive --extract-all --output-dir ./exports/archive-members
 ```
+
+Batch export requires a new destination under an existing parent directory. It
+creates stable filenames and `manifest.json` with native hashes, source entry
+links, output hashes and per-entry failures. Use repeatable `--kind`, `--hash`
+and `--type` filters to select exports. Files and resources are selected by
+default; archive containers require `--kind archive`. `--recursive --out FILE`
+saves the complete tree index. Census reports metadata recognition, not proof
+that every payload decodes. Traversal and extraction have shared work budgets;
+incomplete runs report their refusals and exit 1.
 
 The reader loads cipher material into memory without executing the game or using
 an external archive tool. No keys or tables are bundled or extracted to disk.
@@ -411,7 +424,7 @@ may be incomplete. `world --kind resources` uses the native reader instead.
 | Commands | Purpose |
 | --- | --- |
 | `info`, `headers`, `resources` | Inspect package identity, archive headers and texture-pool indexes. |
-| `rpf9` | Inspect native archive directories, export JSON metadata or extract a supported member by index. |
+| `rpf9` | Index native archive trees, summarize coverage and extract individual or filtered batches of members. |
 | `scan`, `extract`, `zlib` | Find media carriers or carve compressed resource streams. |
 | `structured`, `rbf`, `move` | Recover XML/PSIN resources or inspect supported RBF and MoVE metadata. |
 | `names build`, `names lookup` | Build or query a local name-hash dictionary. |
