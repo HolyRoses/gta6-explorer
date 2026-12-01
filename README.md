@@ -1,8 +1,8 @@
 # gta6x — GTA VI package explorer
 
 Explore a local **GTA VI** package, extract assets, and inspect its
-metadata from the command line. Export textures, audio, video and shaders, or
-build a searchable asset browser without decrypting the archive index.
+metadata from the command line. Inspect supported native archive directories,
+export textures, audio, video and shaders, or build a searchable asset browser.
 
 The native toolkit uses Python's standard library and opens package data
 read-only. No installation or build step is required. Optional tools add model
@@ -12,6 +12,7 @@ and world exports, and supported audio-to-WAV conversion.
 
 | Area | What you can do |
 | --- | --- |
+| **Archives** | Inspect native RPF9 directories, including bounded nested archives; export JSON metadata and supported member payloads. |
 | **Textures** | List streamed and embedded textures; export supported mip chains, arrays and cubemaps to DDS; generate PNG previews, including BC1–BC7. Inspect DDS files and export selected planes without re-encoding. |
 | **Audio and music** | Inspect archived or extracted AWC streams and music channels; extract native payloads; remux supported Opus to playable Ogg; export supported WAV audio with libopus. Browse audio-config records and TRACKID chapter metadata. |
 | **Radio libraries** | Extract researched stations with named, tagged files; build portable VLC playlists, continuous broadcasts, chapter splits, CUE sheets and marker sidecars. Includes a bundled song/station name-and-hash catalog. |
@@ -53,6 +54,50 @@ Use `COMMAND --help` for its full options. Archive and pool filters usually
 accept name fragments, such as `levels` or `vehicles`.
 
 ## Common workflows
+
+### Native archive inspection and extraction
+
+List file and resource entries or save their directory metadata as JSON, including
+directories nested inside another archive. Encrypted archives require your
+compatible local executable; accepted unsigned archives do not.
+
+```bash
+python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe
+python3 -m gta6x --json rpf9 "$GTA6_ROOT/appdata0.rpf" \
+  --exe /path/to/game.exe --out ./exports/directory.json
+python3 -m gta6x rpf9 "$GTA6_ROOT/appdata0.rpf" --exe /path/to/game.exe \
+  --extract 0 --output ./exports/member.bin
+```
+
+The reader loads cipher material into memory without executing the game or using
+an external archive tool. No keys or tables are bundled or extracted to disk.
+Unsupported profiles refuse explicitly. RSA signatures are **not verified**;
+signed-directory reports say `signature_status: unverified`. Parameter columns
+remain explicitly opaque. Names remain hash-only where unknown. `--extract`
+selects the directory's numeric entry index and writes the logical file or
+resource payload. Chunk layouts are detected automatically, including mixed
+raw/zlib chunks; whole-member raw DEFLATE is also supported. Known type-17
+encrypted members use the same caller-supplied executable. Unsupported cipher
+types, key identifiers and chunk
+profiles refuse explicitly. Existing carving workflows remain available.
+
+Extraction defaults to 64 MiB each for stored and decoded member bytes and 65,536
+chunks. Adjust `--max-stored-bytes`, `--max-output-bytes` and `--max-chunks` for
+larger members. Failed decoding preserves an existing output file; inputs cannot
+be overwritten. Add `--out FILE.json` for an extraction report with size and SHA-256.
+
+For a nested archive, supply its known byte extent inside the parent file:
+
+```bash
+python3 -m gta6x rpf9 /path/to/parent.rpf --exe /path/to/game.exe \
+  --offset 0x10000 --length 0x20000 --out ./exports/nested-directory.json
+```
+
+Entry offsets are relative to the selected archive. A nonzero `--offset` requires
+`--length`. `--max` limits displayed rows; JSON retains the complete accepted
+directory. Reader budgets are available through `--help`. Failed reads preserve
+existing JSON output, and export paths cannot alias either input. With `--json`,
+refusals return a structured error code on stdout and exit 1.
 
 ### Textures
 
@@ -366,6 +411,7 @@ may be incomplete. `world --kind resources` uses the native reader instead.
 | Commands | Purpose |
 | --- | --- |
 | `info`, `headers`, `resources` | Inspect package identity, archive headers and texture-pool indexes. |
+| `rpf9` | Inspect native archive directories, export JSON metadata or extract a supported member by index. |
 | `scan`, `extract`, `zlib` | Find media carriers or carve compressed resource streams. |
 | `structured`, `rbf`, `move` | Recover XML/PSIN resources or inspect supported RBF and MoVE metadata. |
 | `names build`, `names lookup` | Build or query a local name-hash dictionary. |
@@ -380,8 +426,12 @@ necessarily cap extraction. Native world uses `--scan-mib` for scan size and
 
 ## Current limits
 
-- **Archive access:** the RPF9 index is not decrypted. Resource scanning and
-  carving do not provide a complete original filename tree.
+- **Archive access:** native directory inspection supports bounded unsigned and
+  encrypted column profiles. Encryption requires a compatible user-supplied
+  executable. RSA signatures are unverified; parameter contents remain opaque.
+  Supported plaintext and type-17 encrypted members can be extracted; unknown
+  key identifiers, chunk layouts and compression profiles refuse explicitly.
+  Scanning and carving do not provide a complete original filename tree.
 - **Textures:** some formats and layouts remain unsupported, including native
   compressed or multi-mip volume export. Full BCPack profiles require user-local
   SDK constants or a supported external compact table file; reconstruction

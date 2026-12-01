@@ -218,6 +218,117 @@ def cmd_headers(args) -> int:
     return 0
 
 
+def cmd_rpf9(args) -> int:
+    """Inspect a bounded native directory or extract one logical member."""
+    from . import rpf9
+
+    try:
+        if args.offset < 0 or (args.length is not None and args.length <= 0):
+            raise ValueError('--offset must be nonnegative and --length must be positive')
+        if args.offset and args.length is None:
+            raise ValueError('a nested --offset requires an explicit --length')
+        if args.max_entries <= 0 or args.max_directory_bytes <= 0 or args.max < 0:
+            raise ValueError('reader budgets must be positive; --max must be nonnegative')
+        extracting = args.extract is not None
+        if extracting != (args.output is not None):
+            raise ValueError('--extract and --output must be supplied together')
+        if extracting and args.extract < 0:
+            raise ValueError('--extract must be a nonnegative entry index')
+        if min(args.max_output_bytes, args.max_stored_bytes, args.max_chunks) <= 0:
+            raise ValueError('member budgets must be positive')
+        for option, destination_path in (('--out', args.out), ('--output', args.output)):
+            if destination_path is None:
+                continue
+            if not destination_path.strip() or '\x00' in destination_path:
+                raise ValueError(f'{option} must name a nonempty file')
+            for source in (args.path, args.exe):
+                if source is None:
+                    continue
+                if os.path.realpath(destination_path) == os.path.realpath(source) or (
+                        os.path.exists(destination_path) and os.path.exists(source)
+                        and os.path.samefile(destination_path, source)):
+                    raise ValueError(f'{option} must not overwrite the archive or executable')
+            if os.path.isdir(destination_path):
+                raise ValueError(f'{option} must name a file, not a directory')
+        if args.out is not None and args.output is not None and (
+                os.path.realpath(args.out) == os.path.realpath(args.output) or (
+                    os.path.exists(args.out) and os.path.exists(args.output)
+                    and os.path.samefile(args.out, args.output))):
+            raise ValueError('--out JSON report must not alias --output member data')
+        if extracting:
+            from . import rpf9_payload
+            result = rpf9_payload.extract_member(
+                args.path, args.extract, args.output, executable=args.exe,
+                start=args.offset, length=args.length,
+                max_output_bytes=args.max_output_bytes,
+                max_stored_bytes=args.max_stored_bytes, max_chunks=args.max_chunks,
+                max_entries=args.max_entries, max_directory_bytes=args.max_directory_bytes)
+            report = result.as_dict()
+        else:
+            directory = rpf9.read_directory(
+                args.path, executable=args.exe, start=args.offset, length=args.length,
+                max_entries=args.max_entries, max_directory_bytes=args.max_directory_bytes)
+            report = directory.as_dict()
+        serialized = json.dumps(report, indent=2) + '\n'
+        if args.out is not None:
+            import tempfile
+            destination = os.path.abspath(args.out)
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8',
+                        dir=os.path.dirname(destination), prefix='.rpf9-',
+                        suffix='.json', delete=False) as stream:
+                    temporary = stream.name
+                    stream.write(serialized)
+                os.replace(temporary, destination)
+            finally:
+                if temporary is not None and os.path.exists(temporary):
+                    os.unlink(temporary)
+    except (OSError, ValueError) as exc:
+        if args.json:
+            error = {
+                'code': getattr(exc, 'code',
+                                'io_error' if isinstance(exc, OSError) else 'invalid_argument'),
+                'message': str(exc),
+                'details': dict(getattr(exc, 'details', {})),
+            }
+            print(json.dumps({'status': 'refused', 'error': error}))
+        operation = 'member extraction' if args.extract is not None else 'directory'
+        eprint(f'RPF9 {operation} refused: {exc}')
+        return 1
+
+    if args.json:
+        print(serialized, end='')
+        return 0
+    if extracting:
+        print(f"Extracted member {report['entry_index']}: {report['size']:,} bytes")
+        print(f"SHA-256: {report['sha256']}")
+        print(f"File: {report['output']}")
+        if args.out is not None:
+            print(f'JSON: {os.path.abspath(args.out)}')
+        return 0
+    entries = report.get('entries', [])
+    shown = entries if args.max == 0 else entries[:args.max]
+    rows = []
+    for ordinal, entry in enumerate(shown):
+        rows.append([str(entry.get('index', ordinal)),
+                     str(entry.get('name') or entry.get('name_hash')
+                         or entry.get('hash64') or entry.get('hash32') or '-'),
+                     str(entry.get('kind', '-')),
+                     str(entry.get('offset', '-')),
+                     str(entry.get('stored_size', '-')),
+                     str(entry.get('size', '-'))])
+    print(table(rows, ['entry', 'name / hash', 'kind', 'offset', 'stored', 'size'], 'rllrrr'))
+    print(f'\n{len(entries):,} directory entries; {len(shown):,} shown')
+    if 'signature_status' in report:
+        print(f"Signature status: {report['signature_status']}")
+    print('Use --extract ID --output FILE to extract a member.')
+    if args.out is not None:
+        print(f'JSON: {os.path.abspath(args.out)}')
+    return 0
+
+
 def cmd_resources(args) -> int:
     paths = args.files or find_resources(args.root)
     if not paths:
@@ -6742,6 +6853,36 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("headers", help="RPF9 header table + set fingerprint check")
     p.add_argument("files", nargs="*", help="specific .rpf files")
     p.set_defaults(func=cmd_headers)
+
+    p = sub.add_parser('rpf9', help='inspect a native RPF9 directory or extract a member')
+    p.add_argument('path', help='archive file; read without modifying it')
+    p.add_argument('--exe', help='compatible local executable for encrypted directories and members')
+    p.add_argument('--offset', type=lambda value: int(value, 0), default=0,
+                   help='archive start in bytes, decimal or 0x hex (default: 0)')
+    p.add_argument('--length', type=lambda value: int(value, 0),
+                   help='exact archive extent in bytes; required with a nested --offset')
+    p.add_argument('--max-entries', type=int, default=1_000_000,
+                   help='reader entry budget (default: %(default)s)')
+    p.add_argument('--max-directory-bytes', type=lambda value: int(value, 0),
+                   default=256 * 1024 * 1024,
+                   help='reader directory byte budget (default: %(default)s)')
+    p.add_argument('--max', type=int, default=100,
+                   help='rows to display; 0 shows all (JSON always includes all entries)')
+    p.add_argument('--out', metavar='FILE',
+                   help='write directory metadata or the member-extraction report as JSON')
+    p.add_argument('--extract', type=lambda value: int(value, 0), metavar='ID',
+                   help='decode one member by its directory entry index')
+    p.add_argument('--output', metavar='FILE',
+                   help='binary destination for --extract; --out remains a JSON report')
+    p.add_argument('--max-output-bytes', type=lambda value: int(value, 0),
+                   default=64 * 1024 * 1024,
+                   help='decoded member byte budget (default: %(default)s)')
+    p.add_argument('--max-stored-bytes', type=lambda value: int(value, 0),
+                   default=64 * 1024 * 1024,
+                   help='stored member byte budget (default: %(default)s)')
+    p.add_argument('--max-chunks', type=int, default=65536,
+                   help='member chunk count budget (default: %(default)s)')
+    p.set_defaults(func=cmd_rpf9)
 
     p = sub.add_parser("resources", help="RDS5 (.ttpf) header summary")
     p.add_argument("files", nargs="*")

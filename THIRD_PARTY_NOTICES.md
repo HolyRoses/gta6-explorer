@@ -47,3 +47,23 @@ independently implemented/fitted from the repository specification, public
 format facts and user-authorized black-box observations. Bundled table metadata records fitting counts, source-evidence limits and
 provisional history entries. Local research documentation is excluded from
 the published repository.
+
+## forge9 RPF9 cipher, framing and independent streams
+
+The native RPF9 cipher in `gta6x/rpf9_crypto.py`, encrypted buffer/key trials
+and compact record layout in `gta6x/rpf9.py`, and the independent-stream model
+in `gta6x/rpf9_payload.py` adapt the MIT-licensed RPF9
+implementation and published format documentation from
+[forge9](https://github.com/nineforge0/forge9), Copyright (c) 2026 nineforge0,
+pinned to commit `4381033b41de3bcddb2ef2c267ceaa14a5ccf5e6`.
+The full notice is in `LICENSES/forge9-MIT.txt`. This attribution does not cover
+or authorize distribution of game key material, executable bytes or lookup
+tables; those are not bundled. OpenSix is used only as an external black-box
+validation reference and is not imported by the native decoder.
+The descriptor/matrix framing and refined resource-size fields were checked
+independently against local bytes and authored black-box observations; the
+native reader does not use forge9's heuristic record-run scanner.
+The type-17 primitive and CTR/range framing in `gta6x/rpf9_payload_crypto.py`
+were derived independently from a caller-owned executable and authored black-box
+tests, using the MIT port's runtime material provider. Its separate table profile
+and key material are loaded only at runtime and are not bundled.

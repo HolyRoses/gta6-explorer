@@ -1,37 +1,41 @@
-"""RPF9 container introspection (read-only).
+"""Legacy RPF9 header/probe introspection (read-only).
 
-Only what can be *verified* from the bytes is implemented here: the plaintext
-32-byte header, the invariant build stamp, the constant 32-byte block, and
-heuristics that describe the encrypted index honestly -- this module never
-claims to decrypt anything.
+For supported native directory decoding, use :mod:`gta6x.rpf9` and its
+``read_directory`` API. This module retains its original header JSON and probe
+heuristics for compatibility; it does not itself decrypt directories.
 
-Header observations from 22 local GTA VI archives
------------------------------------------------
+Historical header observations from 22 local archives
+----------------------------------------------------
 * ``f1`` (0x04) is the **index size**: the payload area begins exactly at
   ``f1``.  Verified 22/22: 15 archives have zero padding immediately after
   ``f1``; the other 7 have resource bytes starting there directly.  The first
   resource may sit further in (``movies.rpf`` has ``f1 = 0x6AC0`` and its first
   KB2 at 0x7000), so ``f1`` is the end of the index, not the offset of any
   particular entry.
-* ``f2`` (0x08) and ``f3`` (0x0c) are still unidentified.  Both are 16-byte
-  multiples and sum consistently with the plaintext size of a name table and an
-  entry table (``f3 / 16`` gives plausible entry counts for every archive), so
-  the working hypothesis is *uncompressed name- and entry-table sizes*; it
-  cannot be confirmed without the index key.
-* ``h1``/``h2`` (0x10/0x14) vary per archive and are most likely a double-word
-  index hash, used to validate decryption.
-* ``stamp`` (0x18) is invariant (``0x00047A00``), ``f4`` (0x1c) is invariant
-  (336) -- both are set fingerprint, not per-archive data.
-* 0x20..0x40 holds a small per-archive structure (two u16 version/feature words,
-  a 29-bit counter, a per-archive dword, a format word ``0x00090F01/02`` and the
-  dword ``16``), then **32 invariant bytes at 0x40** shared by every archive.
+* ``f2`` (0x08) and ``f3`` (0x0c) were originally unidentified. The old
+  name-/entry-table-size hypothesis is historical. The native reader now bounds
+  its fixed-column directory by ``f2`` and excludes ``f3`` trailing bytes from
+  payload extents in its accepted profiles. Legacy field names remain intact.
+* ``h1``/``h2`` (0x10/0x14) retain their historical labels. The index-hash
+  interpretation is unconfirmed; native decoding keeps these words opaque and
+  does not use their nonzero values to classify encryption.
+* ``stamp`` (0x18) was ``0x00047A00`` in the root sample. For supported cipher
+  profiles, the native reader identifies its high 16 bits as the count of
+  eight-byte bootstrap cells; low bits remain uninterpreted.
+* ``f4`` (0x1c) was 336 in that root sample but varies in nested archives. The
+  native reader binds it to the counted bootstrap and ``field_30`` rather than
+  treating it as a build fingerprint.
+* The native reader interprets table/row counts and index width in 0x20..0x40;
+  other words retain raw offset-based labels. The historical root-prefix
+  fingerprint is a probe heuristic, not a universal directory-layout rule.
 
 Nested archives
 ---------------
 `9FPR` headers also occur inside an archive's data area (e.g. ``anim.rpf`` at
-0x5000 and 0x7000), each followed by the same 32-byte invariant block.  They
-are nested RPF9 archives, not extra archive headers; their ``f1`` is their own
-index size.  Nothing here decrypts them either.
+0x5000 and 0x7000). Supported nested directories need not share the old root
+prefix fingerprint; their ``f1`` is their own
+index size. The native reader supports explicit ``start``/``length`` bounds for
+accepted nested directory profiles.
 """
 
 from __future__ import annotations
@@ -68,8 +72,9 @@ __all__ = [
 class Header:
     """The 32 plaintext bytes at the start of an RPF9 archive.
 
-    ``f1`` is named (index size); the remaining fields keep their measured
-    names because their meaning is not established.
+    ``f1`` is named (index size); other fields keep their original measured
+    labels for compatibility. Additional profile-specific interpretation lives
+    in the native directory reader.
     """
 
     magic: int
@@ -101,7 +106,7 @@ class Header:
 
     @property
     def index_size(self) -> int:
-        """``f1``: bytes occupied by the encrypted index, from offset 0."""
+        """``f1``: bytes occupied by the stored index, from offset 0."""
         return self.f1
 
     @property
