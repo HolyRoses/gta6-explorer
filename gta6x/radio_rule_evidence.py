@@ -71,6 +71,55 @@ def curve_shape(candidate, *, max_nodes=1000000, _node_consume=None):
     return out
 
 
+def _shared_lookup_candidate(data, records, original, reference, raw_word, work, cache):
+    """Observed fallback path only; this does not create or inspect runtime state."""
+    work.charge()
+    def profile_flags(record):
+        key = record['name_hash']
+        if key not in cache:
+            work.charge(4)
+            at = record['data_offset']
+            valid = (record['raw_kind_u8']==28 and record['byte_length']==32
+                and _u32(data,at)==0xaaaaaa1c and _u32(data,at+4)==0xaa
+                and _u32(data,at+8)==int(key,16))
+            cache[key] = _u32(data,at+24) if valid else None
+        return cache[key]
+    if profile_flags(original) is None:
+        return dict(status='unresolved_redirect',reason='unsupported_original_category_profile')
+    selected = original
+    hops = 0
+    if reference is None:
+        if raw_word != 0xffffffff:
+            return dict(status='unresolved_redirect',reason='unlisted_non_sentinel_word')
+    else:
+        if reference['raw_flags'] != 4:
+            return dict(status='unresolved_redirect',reason='unsupported_reference_namespace')
+        selected = records.get(reference['reference_hash'])
+        if selected is None:
+            return dict(status='unresolved_redirect',reason='missing_local_category')
+        hops = 1
+    key = selected['name_hash']
+    flags = profile_flags(selected)
+    if flags is None:
+        return dict(status='unresolved_redirect',reason='unsupported_selected_category_profile')
+    # The native path reads the selected definition's flag, not the source's.
+    # It never examines a second +28 reference or follows a parent chain.
+    gate = bool(flags & 2)
+    return dict(status='eligible_key_candidate' if gate else 'stored_gate_closed',
+        selected_category_id=key,selected_flags_u32=f'0x{flags:08x}',
+        gate_open=gate,substitution_hops=hops)
+
+
+def _context_lookup_candidate(selected, work):
+    """Reuse only validated category selection; the shared gate is not local."""
+    work.charge()
+    if selected['status']=='unresolved_redirect':
+        return dict(status='unresolved_redirect',reason=selected['reason'])
+    return dict(status='key_candidate',
+        selected_category_id=selected['selected_category_id'],
+        substitution_hops=selected['substitution_hops'])
+
+
 def inspect(data,view,directory,graph,station_bindings=(),*,max_nodes=1000000,_node_consume=None):
     """Expose category descriptors, operator/curve associations and shared contexts."""
     _input(data)
@@ -132,6 +181,7 @@ def inspect(data,view,directory,graph,station_bindings=(),*,max_nodes=1000000,_n
             summary['count_like_operators' if kind==35 else 'since_like_operators']+=1
             summary[('count_like_' if kind==35 else 'since_like_')+curve.get('layout','unresolved_curve')]+=1
     descriptors=[]
+    shared_lookup_cache={}
     for key in sorted(category_keys):
         work.charge()
         r=records.get(key)
@@ -147,8 +197,14 @@ def inspect(data,view,directory,graph,station_bindings=(),*,max_nodes=1000000,_n
             related.append(dict(relative_offset=ref['word_offset']-at,reference=ref,
                 target_kind=None if target is None else target['raw_kind_u8']))
         word=_u32(data,at+24)
+        raw_words=[_u32(data,at+i) for i in range(0,32,4)]
+        shared_lookup=_shared_lookup_candidate(data,records,r,
+            next((ref for ref in refs if ref is not None and ref['word_offset']==at+28),None),
+            raw_words[7],work,shared_lookup_cache)
         descriptors.append(dict(record_id=key,record_offset=at,index_span=32,
-            raw_words=[f'0x{_u32(data,at+i):08x}' for i in range(0,32,4)],
+            raw_words=[f'0x{word:08x}' for word in raw_words],
+            shared_state_lookup=shared_lookup,
+            context_state_lookup=_context_lookup_candidate(shared_lookup,work),
             raw_plus24_set_bits=[i for i in range(32) if word&(1<<i)],references=related,
             state_storage='not identified; fields are not interpreted as counters, timestamps, indices or reset rules'))
     roots_by_operator=defaultdict(set)
@@ -196,5 +252,9 @@ def inspect(data,view,directory,graph,station_bindings=(),*,max_nodes=1000000,_n
         category_descriptors=descriptors,operators=list(operators.values()),curve_shapes=shapes,
         summary=dict(summary),nodes=work.used,
         evaluation_implemented=False,
+        context_state_storage=dict(status='lookup_path_identified',
+            scope='context-local bucket values; shared fallback ownership unresolved',
+            timing_update='same bucket-value path for a common receiver',
+            runtime_values_extracted=False,clock_units='unknown',count_resets='unresolved'),
         state_semantics='Count/since units, resets, scope and initial state are not established by serialized graph data',
         interpretation='Static topology and numeric shape observations only; no scheduler, interpolation or inferred counter updates')

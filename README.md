@@ -135,6 +135,8 @@ the texture-count limit, or filter with `--hash-prefix` and `--min-size`.
 `--png-mip`, `--png-slice` and `--png-z` select a supported preview subresource;
 DDS retains the supported texture layout. `textures.json` records exports and
 skip reasons. Textures without recovered names retain their hash identifiers.
+PNG previews use fixed display-rounding conventions; DDS preserves native blocks
+and their original formats.
 
 For complete native **BC1/BC3/BC4/BC5/BC6H/BC7 BCPack** support, the preferred
 option is to supply your own
@@ -250,10 +252,11 @@ wave/provider records even without a bank-name record, preserving provisional
 bank associations and unknown reference roles.
 Station reports include companion-only reference paths and separately marked
 profile associations from complete recording-set matches.
-Add `--config-rules` to inspect native category-rule tables, expression references
-and curve candidates, including shared category inputs and ambiguous curve
-thresholds. Count/since meanings remain provisional; this view does not simulate
-scheduling or generate playlists.
+Add `--config-rules` to inspect native category-rule tables, optional defaults,
+expression references, curve candidates and lookup candidates for context-local
+and shared state.
+Count/since meanings remain provisional; this view does not simulate scheduling
+or generate playlists.
 
 Open `playlists/All Stations.m3u8` or an individual station playlist in VLC.
 All Stations leaves out talk stations. `All Stations with Talk Shows.m3u8`

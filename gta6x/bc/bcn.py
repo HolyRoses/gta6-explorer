@@ -6,6 +6,9 @@ conventions; DDS preserves the original blocks and format. Output is tightly
 packed RGBA8, ready for :mod:`gta6x.png`. Raw float previews clip numeric
 channels to [0,1], without exposure or gamma; NaN/-infinity become zero and
 +infinity becomes one. DDS always retains the original precision.
+BC1/BC2/BC3 RGB565 expansion uses integer scaling and palette interpolation
+truncates. Pixel rounding can differ from other decoders; PNG is not a
+bit-exact GPU sampling reference.
 """
 
 from __future__ import annotations

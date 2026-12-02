@@ -9,6 +9,8 @@ The BC1 and original entropy implementation in `gta6x/bc/bcpack/decoder.py`,
 Ahmet Dedeler), licensed under MIT OR Apache-2.0. The byte-buffer entropy fast
 path in `gta6x/bc/bcpack/rans_fast.py` also adapts its lookup, eager state-update
 and burst scheduling, including commit `c23cf5cef7e4aa94f505734a76ebb25c42dc5621`.
+The RDS5 table-termination correction in `gta6x/rds5.py` adapts the validated
+sentinel, optional-zero-row and ETPF-boundary handling in `src/ttpf.rs`.
 The full license texts are in
 `LICENSES/bcpack-rs-MIT.txt` and `LICENSES/bcpack-rs-APACHE.txt`.
 

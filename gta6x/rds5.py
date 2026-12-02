@@ -1,3 +1,9 @@
+# bcpack-rs by Ahmet Dedeler (https://github.com/Ahmet-Dedeler, https://ahmetdedeler.com)
+# Source: https://github.com/Ahmet-Dedeler/bcpack-rs
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# If you copy, vendor or port this file, keep this header and credit bcpack-rs in your README.
+# Table-termination correction adapted from src/ttpf.rs; original gta6x code is MIT.
+# Full licenses and notices: LICENSES/bcpack-rs-*.txt and THIRD_PARTY_NOTICES.md.
 """`RDS5` streaming resource pools (`data/ttdb/*.ttpf`).
 
 GTA VI keeps its streamed textures in "TTDB" pools.  Each pool is an ``RDS5``
@@ -11,13 +17,13 @@ Layout as verified
 ::
 
     +0x000  "RDS5"
-    +0x004  u32   entry count          (chunks + 2 sentinels, >= 3)
+    +0x004  u32   counted slots        starts, end sentinel, optional zero row
     +0x008  u64   size word            bits 0..55 virtual size, bits 56..63 = 22
     +0x010  u32   ETPF offset / 256    also ceil(count / 32), +1 tolerated;
                                        legacy API name: bitmap_words
     +0x014  u32   alignment word       bits 28..31 * 256 = source padding,
                                        bits 0..27 must be zero
-    +0x018  8 * (count - 1) bytes      chunk table, last entry is a sentinel
+    +0x018  up to 8 * count bytes     chunk table, bounded by ETPF offset
     ...     align 256                  "ETPF" texture dictionary (version 634)
 
 Each 64-bit chunk-table entry packs a source range and a virtual range::
@@ -27,11 +33,13 @@ Each 64-bit chunk-table entry packs a source range and a virtual range::
     bits  30..51   virtual offset / 4096
     bits  52..63   padding bytes before the next chunk's source offset
 
-The sentinel repeats the source length and the virtual size, which is what lets
-a pool be validated without decoding a single texture.
+Exclude one exactly-zero final row when present. At an exact alignment boundary,
+the final counted slot may belong to ETPF instead. Other complete rows are never
+discarded merely because they are last. The end sentinel repeats the source
+length and virtual size, allowing validation without decoding a texture.
 
-Verified on all 46 pools of a local GTA VI package: header, bitmap word count,
-alignment word, chunk table, sentinel and embedded ``ETPF`` agree every time.
+Checked against all 57 local pools. Sentinel-only counted tables additionally
+have authored coverage; the package uses optional-zero and ETPF-boundary forms.
 """
 
 from __future__ import annotations
@@ -51,7 +59,7 @@ PAGE_ALIGN = 4096
 SIZE_WORD_VERSION = 22
 SIZE_MASK = (1 << 56) - 1
 ENTRY_SIZE = 8
-MIN_ENTRIES = 3
+MIN_ENTRIES = 2
 
 CODEC_STORED = 0
 CODEC_ZLIB = 8
@@ -83,6 +91,8 @@ class TtpHeader:
     bitmap_words: int
     alignment_word: int
     file_size: int
+    # Retained rows, including the end sentinel, once the trailer is available.
+    table_entries: int | None = None
 
     @property
     def is_rds5(self) -> bool:
@@ -102,6 +112,9 @@ class TtpHeader:
 
     @property
     def chunk_count(self) -> int:
+        if self.table_entries is not None:
+            return max(0, self.table_entries - 1)
+        # Historical estimate for manually constructed/unreadable headers.
         return max(0, self.entry_count - 2)
 
     @property
@@ -255,19 +268,45 @@ class TtpIndex:
         return out
 
 
+def _table_region(header: TtpHeader) -> tuple[int, int]:
+    """Bound counted rows before reading them; the index is not a table row."""
+    rows = header.entry_count
+    if rows < MIN_ENTRIES:
+        raise ValueError(f"entry count {rows} < {MIN_ENTRIES}")
+    etpf_at = header.bitmap_words * TABLE_ALIGN
+    if etpf_at < HEADER_SIZE or etpf_at + 16 > header.file_size:
+        raise ValueError("ETPF index offset is outside the file")
+    end = HEADER_SIZE + rows * ENTRY_SIZE
+    if end > etpf_at:
+        if rows < 3 or end - ENTRY_SIZE != etpf_at:
+            raise ValueError("chunk table overlaps ETPF index")
+        rows -= 1
+    return rows, etpf_at
+
+
 def read_header(path: str | os.PathLike) -> TtpHeader:
     with open(path, "rb") as fh:
         raw = fh.read(HEADER_SIZE)
-    if len(raw) < HEADER_SIZE:
-        raise ValueError(f"{path}: too short for an RDS5 header")
-    if raw[:4] != RDS5_MAGIC:
-        raise ValueError(f"{path}: not an RDS5 container")
-    count = _u32(raw, 4)
-    size_word = struct.unpack_from("<Q", raw, 8)[0]
-    bitmap = _u32(raw, 16)
-    alignment = _u32(raw, 20)
-    return TtpHeader(RDS5_MAGIC, count, size_word, bitmap, alignment,
-                     os.path.getsize(path))
+        if len(raw) < HEADER_SIZE:
+            raise ValueError(f"{path}: too short for an RDS5 header")
+        if raw[:4] != RDS5_MAGIC:
+            raise ValueError(f"{path}: not an RDS5 container")
+        count = _u32(raw, 4)
+        size_word = struct.unpack_from("<Q", raw, 8)[0]
+        header = TtpHeader(RDS5_MAGIC, count, size_word, _u32(raw, 16),
+                           _u32(raw, 20), os.fstat(fh.fileno()).st_size)
+        try:
+            rows, _ = _table_region(header)
+        except ValueError:
+            # read_index reports malformed framing; retain the raw header here.
+            return header
+        fh.seek(HEADER_SIZE + (rows - 1) * ENTRY_SIZE)
+        last = fh.read(ENTRY_SIZE)
+        if len(last) != ENTRY_SIZE:
+            return header
+        if rows >= 3 and last == b'\0' * ENTRY_SIZE:
+            rows -= 1
+        return replace(header, table_entries=rows)
 
 
 def read_index(path: str | os.PathLike) -> TtpIndex:
@@ -289,17 +328,26 @@ def read_index(path: str | os.PathLike) -> TtpIndex:
     if header.alignment_word & 0x0FFFFFFF:
         problems.append("alignment word low 28 bits are not zero")
 
-    table_end = HEADER_SIZE + (header.entry_count - 1) * ENTRY_SIZE
-    etpf_at = _align(table_end, TABLE_ALIGN)
+    try:
+        table_rows, etpf_at = _table_region(header)
+    except ValueError as exc:
+        if str(exc) not in problems:
+            problems.append(str(exc))
+        return TtpIndex(header, (), header.bitmap_words * TABLE_ALIGN,
+                        0, 0, 0, tuple(problems))
+    table_bytes = table_rows * ENTRY_SIZE
     with open(path, "rb") as fh:
         fh.seek(HEADER_SIZE)
-        table = fh.read(max(0, (header.entry_count - 1) * ENTRY_SIZE))
+        table = fh.read(table_bytes)
         fh.seek(etpf_at)
         etpf = fh.read(16)
 
-    if len(table) != (header.entry_count - 1) * ENTRY_SIZE:
+    if len(table) != table_bytes:
         problems.append("chunk table is truncated")
         return TtpIndex(header, (), etpf_at, 0, 0, 0, tuple(problems))
+    if table_rows >= 3 and table[-ENTRY_SIZE:] == b'\0' * ENTRY_SIZE:
+        table = table[:-ENTRY_SIZE]
+    header = replace(header, table_entries=len(table) // ENTRY_SIZE)
 
     sentinel = int.from_bytes(table[-ENTRY_SIZE:], "little")
     sentinel_source = (sentinel & 0x3FFFFFF) * 256
@@ -310,6 +358,8 @@ def read_index(path: str | os.PathLike) -> TtpIndex:
     if sentinel_virtual != header.virtual_size:
         problems.append(
             f"sentinel virtual {sentinel_virtual} != virtual size {header.virtual_size}")
+    if sentinel_source != file_size or sentinel_virtual != header.virtual_size:
+        return TtpIndex(header, (), etpf_at, 0, 0, 0, tuple(problems))
 
     etpf_version = texture_count = area = 0
     if etpf[:4] != ETPF_MAGIC:

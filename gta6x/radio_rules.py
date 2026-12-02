@@ -189,10 +189,14 @@ def parse(data, root_keys, *, curve_sources=(), max_nodes=1000000, max_depth=64,
             if raw_type!=0xaaaaaa1e or _u32(data,at+4)!=0xaa or span<16:
                 raise ValueError('unsupported kind30 rule header')
             n = _u32(data,at+12)
+            # Native consumers use byte counts; do not reinterpret upper bytes.
+            if n>255:raise ValueError('unsupported high bits in kind30 count field')
             if n>(span-16)//8 or span!=16+8*n:
                 raise ValueError('kind30 rule count exceeds indexed extent')
             work.charge(n)
-            edge,default = child(8,31)
+            # A listed table or the measured unlisted all-ones sentinel.
+            # Absence supplies no numeric fallback or runtime selection rule.
+            edge,default = child(8,31,optional=True)
             pairs=[]
             for i in range(n):
                 cat = ref(16+8*i)
@@ -204,6 +208,7 @@ def parse(data, root_keys, *, curve_sources=(), max_nodes=1000000, max_depth=64,
             if raw_type!=0xaaaaaa1f or _u32(data,at+4)&255!=0xaa:
                 raise ValueError('unsupported kind31 table header')
             n = _u32(data,at+4)>>8
+            if n>255:raise ValueError('unsupported high bits in kind31 row-count field')
             if n>(span-8)//8:
                 raise ValueError('kind31 row count exceeds indexed extent')
             work.charge(n)
@@ -212,6 +217,7 @@ def parse(data, root_keys, *, curve_sources=(), max_nodes=1000000, max_depth=64,
                 if pos+8>span:raise ValueError('kind31 row is truncated')
                 cat = ref(pos)
                 count = _u32(data,at+pos+4)
+                if count>255:raise ValueError('unsupported high bits in kind31 factor-count field')
                 if count>(span-pos-8)//4:raise ValueError('kind31 factors exceed indexed extent')
                 work.charge(count)
                 edges,keys=[],[]
