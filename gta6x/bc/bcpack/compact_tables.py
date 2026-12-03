@@ -2,8 +2,8 @@
 
 This is an independently written data-format adapter for the existing native
 rebuilder, not a port or import of an external decoder. No table payload is
-bundled. The recognized blob agrees with the validated SDK profile after
-normalization, but its original extraction history remains undocumented.
+bundled. The SDK extractor can regenerate the recognized blob byte-for-byte.
+The container itself carries no extraction provenance metadata.
 """
 from __future__ import annotations
 

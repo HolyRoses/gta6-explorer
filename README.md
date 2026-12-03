@@ -167,7 +167,23 @@ the DLL and Unicorn are no longer required. Profiles under `work/` are gitignore
 In a new shell, set the environment variables again, or supply the profile with
 `--bcpack-tables DIR`. Always pass `--bcpack` to enable decoding.
 
-An existing, supported `bcpack-tables.bin` can also supply all six codecs:
+To generate a single compact `bcpack-tables.bin` from the same DLL, add
+`--format compact`. `--out` remains an output directory:
+
+```bash
+python3 -m gta6x bcpack-tables \
+  --dll "/path/to/BCPack.dll" \
+  --format compact --out "$PWD/work/bcpack_compact"
+```
+
+This runs the same initialization and 4,096 probes, then writes only
+`bcpack-tables.bin`. Its 77,982 bytes must match SHA-256
+`1f1d4760419202bb5672f0c428ce51e456b5d08fbaec8f371d043fd94e01c36b`;
+the extractor verifies that identity before replacing an existing compact file.
+The default `--format profile` still writes the three-file profile above.
+The standalone `python3 -m gta6x.bc.bcpack.sdk_extract` accepts the same option.
+
+A supported `bcpack-tables.bin` supplies all six codecs:
 
 ```bash
 python3 -m gta6x textures --pool vehicles --max 20 --bcpack \
@@ -180,10 +196,11 @@ reported instead of silently switching sources. To select a compact file
 explicitly, `--bcpack-tables /path/to/bcpack-tables.bin` also works. A selected
 directory containing both formats prefers its SDK profile.
 
-Only the verified compact file is accepted, using its size and checksum. Its
-original extraction history is undocumented; `textures.json` labels that
-origin and records the file hash. No external decoder is imported and the blob
-is not distributed with gta6x. Without either complete table source, limited
+Only the verified compact file is accepted, using its size and checksum. The
+extractor can reproduce it from the supported SDK without reading an existing
+table file. A compact file carries no provenance metadata; `textures.json`
+labels its origin as undocumented and records the file hash. No external decoder
+is imported and the blob is not distributed with gta6x. Without either complete table source, limited
 fitted observations are used and missing or withdrawn presets are refused.
 
 ### Audio and video

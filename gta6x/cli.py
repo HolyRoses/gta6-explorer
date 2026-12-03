@@ -4513,14 +4513,16 @@ def cmd_bcpack_tables(args) -> int:
     """Build a private profile without loading the SDK into the host process."""
     try:
         from .bc.bcpack.sdk_extract import extract
-        manifest = extract(args.dll, args.out)
+        manifest = extract(args.dll, args.out, output_format=args.format)
     except ImportError as exc:
         eprint(f"BCPack extraction requires the optional unicorn package: {exc}")
         return 1
     except (OSError, ValueError) as exc:
         eprint(f"BCPack extraction failed: {exc}")
         return 1
-    print(f"Local BCPack profile: {args.out} ({manifest['index_probe_count']} authored probes)")
+    print(f"Local BCPack {args.format}: {args.out} ({manifest['index_probe_count']} authored probes)")
+    if args.format == "compact":
+        print(f"SHA256: {manifest['compact_sha256']}")
     return 0
 
 
@@ -7564,7 +7566,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("bcpack-tables", help="extract a private BCPack profile from a supported local GDK DLL")
     p.add_argument("--dll", required=True, help="user-supplied BCPack.dll; emulated, never loaded natively")
-    p.add_argument("--out", required=True, help="private output directory for the generated profile")
+    p.add_argument("--out", required=True, help="private output directory for the generated tables")
+    p.add_argument("--format", choices=("profile", "compact"), default="profile",
+                   help="output format in --out (default: three-file profile)")
     p.set_defaults(func=cmd_bcpack_tables)
 
     p = sub.add_parser("selftest", help="run parser self-checks")

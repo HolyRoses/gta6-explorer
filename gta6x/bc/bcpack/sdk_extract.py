@@ -68,7 +68,10 @@ def index_cells(codec):
     ]
 
 
-def extract(dll, out):
+def extract(dll, out, *, output_format="profile"):
+    """Write a validated three-file profile or single compact file into out."""
+    if output_format not in ("profile", "compact"):
+        raise ValueError("output format must be profile or compact")
     if hashlib.sha256(Path(dll).read_bytes()).hexdigest() != DLL_SHA256:
         raise ValueError("Unsupported BCPack.dll version (checksum mismatch)")
     from .sdk_runtime import Machine, DLL_SHA
@@ -142,7 +145,20 @@ def extract(dll, out):
         (stage / "ms_indices.json").write_bytes(payload)
         (stage / "ms_tables.json").write_text(json.dumps(manifest, indent=2) + "\n")
         load(stage)
-        for name in ("ms_tables.bin", "ms_indices.json", "ms_tables.json"):
+        names = ("ms_tables.bin", "ms_indices.json", "ms_tables.json")
+        if output_format == "compact":
+            from . import compact_tables
+            from .sdk_compact import serialize
+
+            compact = serialize(machine)
+            target = stage / compact_tables.FILE_NAME
+            target.write_bytes(compact)
+            # Authenticate size and exact identity before replacing any output.
+            compact_tables.load(target)
+            manifest.update(compact_sha256=hashlib.sha256(compact).hexdigest(),
+                            compact_length=len(compact))
+            names = (compact_tables.FILE_NAME,)
+        for name in names:
             (stage / name).chmod(0o600)
             (stage / name).replace(out / name)
     return manifest
@@ -152,16 +168,20 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dll", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--format", choices=("profile", "compact"), default="profile",
+                   help="output format in --out (default: three-file profile)")
     a = p.parse_args(argv)
     try:
-        manifest = extract(a.dll, a.out)
+        manifest = extract(a.dll, a.out, output_format=a.format)
     except (OSError, ValueError, ImportError) as e:
         p.exit(1, f"extraction failed: {e}\n")
     print(
-        "Wrote independent local profile;",
+        f"Wrote local {a.format} tables;",
         manifest["index_probe_count"],
         "authored probes",
     )
+    if a.format == "compact":
+        print("SHA256:", manifest["compact_sha256"])
 
 
 if __name__ == "__main__":
