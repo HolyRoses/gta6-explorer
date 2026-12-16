@@ -1,0 +1,19 @@
+{
+  "format": "gta6x-bcpack-bc7-rejections-v1",
+  "parent_sha256": "c70caa4f225d0192eb828e1b4364a0349d304bd23e828d1d7d0f4e6ddd7636de",
+  "status": "SDK-only audit; conflicting observations withdrawn, no replacement constants",
+  "history": {
+    "85": [
+      "index0"
+    ],
+    "121": [
+      "index0"
+    ],
+    "240": [
+      "index0"
+    ],
+    "124": [
+      "endpoint"
+    ]
+  }
+}

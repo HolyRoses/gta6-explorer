@@ -1,0 +1,40 @@
+{
+  "clean_regeneration": {
+    "failed": 0,
+    "fixture_files_byte_identical": 144,
+    "fixtures": 48,
+    "manifest_byte_identical": true,
+    "tool": "tools/build_pack.py"
+  },
+  "fixture_verifier_regressions": {
+    "command": "python3 -m unittest discover -s tools -p 'test_*.py' -v",
+    "failed": 0,
+    "passed": 6
+  },
+  "notes": [
+    "SDK execution is under Unicorn emulation, not native Windows or hardware.",
+    "No decoder source or runtime tables were modified."
+  ],
+  "rust_stored_sdk_output_replay": {
+    "failed": 0,
+    "fixtures_passed": 48,
+    "harness": "tools/replay.rs"
+  },
+  "rust_test_suite": {
+    "command": "cargo test --offline",
+    "doctests_passed": 1,
+    "failed": 0,
+    "unit_and_integration_passed": 105
+  },
+  "sdk_primary_oracle": {
+    "dll_sha1": "10c0f6a197d2c8d3663bcec8f88c719559aff1cc",
+    "dll_sha256": "82cde7f6b280e48f897b32c752c466f61bd3c048d196075dd666342b4aa36219",
+    "emulator_source_commit": "a2b368246f4ae32a4ced5b634c87356a5d89ce2b",
+    "emulator_source_sha256": "d070ab240036953a121afccc16c283c12c520ecd3258ef16eb669f60fcc8fc46",
+    "execution": "x86-64 DLL executed in bounded Unicorn emulation, not native Windows or GPU hardware",
+    "file_version": "1.2603.3.0",
+    "name": "Microsoft BCPack.dll / BCPackDecompress",
+    "python_version": "3.12.13",
+    "unicorn_version": "2.1.4"
+  }
+}
